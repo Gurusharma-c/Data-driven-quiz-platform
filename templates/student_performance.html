@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}My Performance - Quizworld{% endblock %}
+
+{% block content %}
+<h1 class="page-title">My Performance</h1>
+<p class="page-subtitle">Topic-wise analytics across all your quiz attempts.</p>
+
+<div class="stats-grid">
+    <div class="stat-card">
+        <span class="stat-label">Total Attempts</span>
+        <span class="stat-value">{{ summary.total_attempts or 0 }}</span>
+    </div>
+    <div class="stat-card">
+        <span class="stat-label">Overall Accuracy</span>
+        <span class="stat-value">{{ '%.1f'|format(summary.avg_accuracy or 0) }}%</span>
+    </div>
+    <div class="stat-card">
+        <span class="stat-label">Topics Covered</span>
+        <span class="stat-value">{{ topic_stats|length }}</span>
+    </div>
+</div>
+
+{% if topic_stats %}
+    {% with chart_id='student-topic-chart' %}
+        {% include '_topic_analytics.html' %}
+    {% endwith %}
+{% else %}
+<div class="card">
+    <p style="color: var(--text-secondary);">No topic data yet. Attempt a quiz with tagged questions to see your performance breakdown.</p>
+</div>
+{% endif %}
+
+<p style="margin-top: 24px;">
+    <a href="{{ url_for('history') }}" class="btn btn-secondary">Quiz history</a>
+    <a href="{{ url_for('dashboard') }}" class="btn btn-ghost">Dashboard</a>
+</p>
+{% endblock %}

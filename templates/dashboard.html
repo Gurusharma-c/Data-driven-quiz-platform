@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{% block title %}Dashboard — Quizworld{% endblock %}
+
+{% block content %}
+<div class="dash-top">
+    <div>
+        <h1 class="page-title">Dashboard</h1>
+        <p class="page-subtitle">Manage your classrooms and track progress.</p>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <a href="{{ url_for('student_performance') }}" class="btn btn-secondary">My Performance →</a>
+        <a href="{{ url_for('history') }}" class="btn btn-ghost">Quiz History →</a>
+    </div>
+</div>
+
+<div class="dashboard-actions">
+    <form method="post" action="{{ url_for('classroom_create') }}" class="create-form">
+        <input type="text" name="name" placeholder="New classroom name…" required class="form-control">
+        <button type="submit" class="btn btn-primary">＋ Create</button>
+    </form>
+    <form method="post" action="{{ url_for('classroom_join') }}" class="join-form">
+        <input type="text" name="code" placeholder="Enter classroom code…" required class="form-control" maxlength="8">
+        <button type="submit" class="btn btn-secondary">Join →</button>
+    </form>
+</div>
+
+<div class="dashboard-grid">
+    {% if hosted %}
+    <section class="dashboard-section">
+        <h2>🏫 My Classrooms</h2>
+        <div class="classroom-list">
+            {% for c in hosted %}
+            <div class="classroom-item">
+                <div>
+                    <a href="{{ url_for('classroom_view', classroom_id=c.id) }}">{{ c.name }}</a>
+                    <span class="classroom-code">{{ c.code }}</span>
+                </div>
+                <a href="{{ url_for('classroom_view', classroom_id=c.id) }}" class="btn btn-secondary btn-sm">Open →</a>
+            </div>
+            {% endfor %}
+        </div>
+    </section>
+    {% endif %}
+
+    {% if joined %}
+    <section class="dashboard-section">
+        <h2>📚 Joined Classrooms</h2>
+        <div class="classroom-list">
+            {% for c in joined %}
+            <div class="classroom-item">
+                <div>
+                    <a href="{{ url_for('classroom_view', classroom_id=c.id) }}">{{ c.name }}</a>
+                    <span class="classroom-code">{{ c.code }}</span>
+                </div>
+                <a href="{{ url_for('classroom_view', classroom_id=c.id) }}" class="btn btn-secondary btn-sm">Open →</a>
+            </div>
+            {% endfor %}
+        </div>
+    </section>
+    {% endif %}
+
+    {% if not hosted and not joined %}
+    <section class="dashboard-section" style="grid-column: 1/-1;">
+        <div class="empty-state">
+            <div class="empty-icon">🎓</div>
+            <p>Create a classroom or join one with a code to get started.</p>
+        </div>
+    </section>
+    {% endif %}
+</div>
+
+<style>
+.dash-top {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 16px;
+    margin-bottom: 24px;
+}
+.empty-state {
+    text-align: center;
+    padding: 48px 24px;
+    color: var(--text-secondary);
+}
+.empty-icon { font-size: 48px; margin-bottom: 12px; }
+</style>
+{% endblock %}

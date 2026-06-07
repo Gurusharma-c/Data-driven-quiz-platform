@@ -1,0 +1,186 @@
+{% extends "base.html" %}
+{% block title %}{{ classroom.name }} - Quizworld{% endblock %}
+
+{% block content %}
+<div class="classroom-header">
+    <h1>{{ classroom.name }}</h1>
+    <p class="code">Code: <strong>{{ classroom.code }}</strong> — Share this so others can join.</p>
+</div>
+
+{% if is_host %}
+<p style="margin-bottom:16px;display:flex;gap:12px;flex-wrap:wrap;">
+    <a href="{{ url_for('quiz_new', classroom_id=classroom.id) }}" class="btn btn-primary">Create new quiz</a>
+    <a href="{{ url_for('host_analytics', classroom_id=classroom.id) }}" class="btn btn-secondary">Analytics dashboard</a>
+    <form method="POST" action="{{ url_for('test_email', classroom_id=classroom.id) }}" style="display:inline;" title="Send a test email to verify your SMTP setup">
+        <button type="submit" class="btn btn-ghost">📧 Test Email</button>
+    </form>
+</p>
+{% endif %}
+
+{# ── Quiz list ── #}
+<div class="quiz-list">
+    {% for q in quizzes %}
+    <div class="quiz-item">
+        <div class="quiz-item-info">
+            <h3>{{ q.title }}</h3>
+            <span class="meta">
+                {% if q.timing_mode == 'overall' %}
+                    Overall timer: {{ (q.overall_time_seconds or 0) // 60 }} min
+                {% else %}
+                    Per-question timer
+                {% endif %}
+            </span>
+            {% if is_host %}
+                {% if q.is_published %}
+                    <span class="badge badge-success">✓ Published</span>
+                {% else %}
+                    <span class="badge badge-warning">Draft (unpublished)</span>
+                {% endif %}
+            {% endif %}
+        </div>
+        <div class="quiz-item-actions">
+            {% if is_host %}
+                <span class="badge badge-host">Host</span>
+                <a href="{{ url_for('quiz_edit', classroom_id=classroom.id, quiz_id=q.id) }}" class="btn btn-secondary">Edit quiz</a>
+                <a href="{{ url_for('quiz_attendance_view', classroom_id=classroom.id, quiz_id=q.id) }}" class="btn btn-ghost btn-sm">Attendance</a>
+                <span class="attendance-badge" data-quiz-id="{{ q.id }}" data-classroom-id="{{ classroom.id }}">—</span>
+            {% else %}
+                {% if q.can_attempt %}
+                <a href="{{ url_for('quiz_start', classroom_id=classroom.id, quiz_id=q.id) }}" class="btn btn-primary">Attempt quiz</a>
+                {% else %}
+                <span class="badge badge-neutral">Completed ({{ q.attempts_used }}/{{ q.max_attempts }})</span>
+                {% if q.latest_attempt_id %}
+                <a href="{{ url_for('attempt_results', attempt_id=q.latest_attempt_id) }}" class="btn btn-secondary">View results</a>
+                {% endif %}
+                {% endif %}
+            {% endif %}
+        </div>
+    </div>
+    {% endfor %}
+</div>
+
+{% if not quizzes %}
+<p style="color:var(--text-secondary);margin-bottom:24px;">
+    No quizzes yet. {% if is_host %}Create one using the button above.{% else %}The host will add quizzes soon.{% endif %}
+</p>
+{% endif %}
+
+{# ── Members section (host only) ── #}
+{% if is_host %}
+<div class="card" style="margin-top:32px;">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:18px;flex-wrap:wrap;gap:8px;">
+        <h2 style="font-size:16px;font-weight:700;margin:0;">
+            👥 Class Members
+            <span style="font-size:13px;font-weight:500;color:var(--text-muted);margin-left:6px;">
+                {{ members|length }} member{{ 's' if members|length != 1 }}
+            </span>
+        </h2>
+        {% if members %}
+        <input type="text" id="member-search" placeholder="Search members…"
+               style="padding:7px 12px;border-radius:8px;border:1px solid var(--border);
+                      background:var(--surface-2);color:var(--text);font-size:13px;width:200px;">
+        {% endif %}
+    </div>
+
+    {% if members %}
+    <div class="analytics-table-wrap">
+        <table class="analytics-table" id="members-table">
+            <thead>
+                <tr>
+                    <th>#</th>
+                    <th>Name</th>
+                    <th>Email</th>
+                    <th>Joined</th>
+                    {% for q in quizzes if q.is_published %}
+                    <th style="min-width:160px;">{{ q.title }}</th>
+                    {% endfor %}
+                </tr>
+            </thead>
+            <tbody>
+                {% for m in members %}
+                <tr class="member-row">
+                    <td style="color:var(--text-muted);font-size:13px;">{{ loop.index }}</td>
+                    <td>
+                        <span style="font-weight:600;">{{ m.username }}</span>
+                    </td>
+                    <td style="color:var(--text-muted);font-size:13px;">{{ m.email }}</td>
+                    <td style="color:var(--text-muted);font-size:12px;">
+                        {{ m.joined_at[:10] if m.joined_at else '—' }}
+                    </td>
+                    {% for q in quizzes if q.is_published %}
+                    {% set status = m.quiz_attempts.get(q.id, {}) %}
+                    <td>
+                        <div style="display:flex;flex-direction:column;gap:4px;">
+                            <div>
+                                {% if status.get('attempts_used', 0) > 0 %}
+                                <span class="badge badge-success" style="font-size:11px;">
+                                    ✓ {{ status.get('attempts_used') }}/{{ status.get('max_attempts') }} attempt{{ 's' if status.get('attempts_used') != 1 }}
+                                </span>
+                                {% else %}
+                                <span class="badge badge-neutral" style="font-size:11px;">Not attempted</span>
+                                {% endif %}
+                            </div>
+                            <form method="POST"
+                                  action="{{ url_for('quiz_grant_attempt', classroom_id=classroom.id, quiz_id=q.id, student_id=m.id) }}"
+                                  onsubmit="return confirm('Grant one extra attempt to {{ m.username }} for {{ q.title }}?');">
+                                <button type="submit" class="btn btn-primary btn-sm"
+                                        style="font-size:11px;padding:3px 10px;">
+                                    + Grant Attempt
+                                </button>
+                            </form>
+                        </div>
+                    </td>
+                    {% endfor %}
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+
+    {% else %}
+    <div style="text-align:center;padding:32px 20px;">
+        <p style="font-size:32px;margin:0 0 8px;">🎓</p>
+        <p style="color:var(--text-muted);margin:0;">No students have joined yet.</p>
+        <p style="color:var(--text-muted);font-size:13px;margin-top:4px;">
+            Share the code <strong style="color:var(--text);">{{ classroom.code }}</strong> with your students.
+        </p>
+    </div>
+    {% endif %}
+</div>
+{% endif %}
+
+<p style="margin-top:24px;">
+    <a href="{{ url_for('dashboard') }}" class="btn btn-ghost">← Back to dashboard</a>
+</p>
+
+{% if is_host %}
+<script>
+(function() {
+    // Live attendance badges
+    document.querySelectorAll('.attendance-badge').forEach(function(el) {
+        var quizId = el.dataset.quizId;
+        var classroomId = el.dataset.classroomId;
+        fetch('/classroom/' + classroomId + '/quiz/' + quizId + '/attendance')
+            .then(function(r) { return r.json(); })
+            .then(function(data) {
+                el.textContent = data.present_count + '/' + data.total_students + ' present (' + data.attendance_percentage + '%)';
+            })
+            .catch(function() { el.textContent = '—'; });
+    });
+
+    // Member search
+    var searchInput = document.getElementById('member-search');
+    if (searchInput) {
+        searchInput.addEventListener('input', function() {
+            var q = this.value.toLowerCase();
+            document.querySelectorAll('#members-table .member-row').forEach(function(row) {
+                var name = row.querySelector('td:nth-child(2)').textContent.toLowerCase();
+                var email = row.querySelector('td:nth-child(3)').textContent.toLowerCase();
+                row.style.display = (name.includes(q) || email.includes(q)) ? '' : 'none';
+            });
+        });
+    }
+})();
+</script>
+{% endif %}
+{% endblock %}

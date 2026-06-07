@@ -1,0 +1,170 @@
+{% extends "base.html" %}
+{% block title %}Analytics — {{ classroom.name }} — Quizworld{% endblock %}
+
+{% block content %}
+<div class="classroom-header">
+    <h1>{{ classroom.name }} — Analytics</h1>
+    <p class="code">Host dashboard · Code: <strong>{{ classroom.code }}</strong></p>
+</div>
+
+<div class="stats-grid">
+    <div class="stat-card">
+        <span class="stat-label">Quizzes</span>
+        <span class="stat-value">{{ analytics.total_quizzes }}</span>
+    </div>
+    <div class="stat-card">
+        <span class="stat-label">Students</span>
+        <span class="stat-value">{{ analytics.total_students }}</span>
+    </div>
+    <div class="stat-card">
+        <span class="stat-label">Avg Score</span>
+        <span class="stat-value">{{ analytics.average_score }}</span>
+    </div>
+    <div class="stat-card">
+        <span class="stat-label">Attendance</span>
+        <span class="stat-value">{{ analytics.attendance_rate }}%</span>
+    </div>
+    <div class="stat-card">
+        <span class="stat-label">Highest</span>
+        <span class="stat-value stat-success">{{ analytics.highest_score }}</span>
+    </div>
+    <div class="stat-card">
+        <span class="stat-label">Lowest</span>
+        <span class="stat-value stat-danger">{{ analytics.lowest_score }}</span>
+    </div>
+</div>
+
+<section class="card analytics-section">
+    <h2 class="section-title">Quiz-wise analytics</h2>
+    {% if analytics.quiz_analytics %}
+    <div class="analytics-table-wrap">
+        <table class="analytics-table">
+            <thead>
+                <tr>
+                    <th>Quiz</th>
+                    <th>Attempts</th>
+                    <th>Avg Score</th>
+                    <th>High</th>
+                    <th>Low</th>
+                    <th>Attendance</th>
+                    <th>Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for q in analytics.quiz_analytics %}
+                <tr>
+                    <td style="font-weight:600;">{{ q.title }}</td>
+                    <td>{{ q.attempt_count }}</td>
+                    <td>{{ q.average_score }}</td>
+                    <td><span style="color:var(--success);">{{ q.highest_score }}</span></td>
+                    <td><span style="color:var(--danger);">{{ q.lowest_score }}</span></td>
+                    <td>{{ q.present_count }}/{{ q.total_students }} <span style="color:var(--text-muted)">({{ q.attendance_percentage }}%)</span></td>
+                    <td class="action-links">
+                        <a href="{{ url_for('quiz_attendance_view', classroom_id=classroom.id, quiz_id=q.quiz_id) }}">Attendance</a>
+                        <a href="{{ url_for('quiz_report_view', classroom_id=classroom.id, quiz_id=q.quiz_id) }}">Report</a>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <p style="color: var(--text-secondary);">No published quizzes yet.</p>
+    {% endif %}
+</section>
+
+{% if analytics.quiz_analytics %}
+<section class="card analytics-section">
+    <h2 class="section-title">Score trend</h2>
+    <div class="chart-container chart-container-lg">
+        <canvas id="host-score-chart"></canvas>
+    </div>
+</section>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script>
+(function() {
+    var labels    = {{ analytics.quiz_analytics | map(attribute='title') | list | tojson }};
+    var avgScores = {{ analytics.quiz_analytics | map(attribute='average_score') | list | tojson }};
+    var canvas = document.getElementById('host-score-chart');
+    if (!canvas) return;
+    new Chart(canvas, {
+        type: 'line',
+        data: {
+            labels: labels,
+            datasets: [{
+                label: 'Average Score',
+                data: avgScores,
+                borderColor: '#6366f1',
+                backgroundColor: 'rgba(99,102,241,0.12)',
+                fill: true,
+                tension: 0.4,
+                pointBackgroundColor: '#6366f1',
+                pointRadius: 5
+            }]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            scales: {
+                x: { ticks: { color: '#8b9cbf' }, grid: { color: 'rgba(255,255,255,0.05)' } },
+                y: { beginAtZero: true, ticks: { color: '#8b9cbf' }, grid: { color: 'rgba(255,255,255,0.05)' } }
+            },
+            plugins: {
+                legend: { labels: { color: '#eef2ff' } },
+                tooltip: {
+                    backgroundColor: '#1e2535', titleColor: '#eef2ff',
+                    bodyColor: '#8b9cbf', borderColor: 'rgba(255,255,255,0.1)', borderWidth: 1
+                }
+            }
+        }
+    });
+})();
+</script>
+{% endif %}
+
+<section class="card analytics-section">
+    <h2 class="section-title">Attendance history</h2>
+    {% if attendance_history %}
+    <div class="analytics-table-wrap">
+        <table class="analytics-table">
+            <thead>
+                <tr><th>Quiz</th><th>Published</th><th>Present</th><th>Absent</th><th>Rate</th></tr>
+            </thead>
+            <tbody>
+                {% for row in attendance_history %}
+                <tr>
+                    <td><a href="{{ url_for('quiz_attendance_view', classroom_id=classroom.id, quiz_id=row.quiz_id) }}">{{ row.quiz_title }}</a></td>
+                    <td style="color:var(--text-muted);">{{ row.published_at or '—' }}</td>
+                    <td style="color:var(--success);">{{ row.present_count }}</td>
+                    <td style="color:var(--danger);">{{ row.absent_count }}</td>
+                    <td>{{ row.attendance_percentage }}%</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <p style="color: var(--text-secondary);">No attendance records yet.</p>
+    {% endif %}
+</section>
+
+<section class="card analytics-section">
+    <h2 class="section-title">Quiz summary reports</h2>
+    {% if reports %}
+    <ul class="report-list">
+        {% for r in reports %}
+        <li>
+            <a href="{{ url_for('quiz_report_view', classroom_id=classroom.id, quiz_id=r.id) }}">{{ r.title }}</a>
+            <span class="card-meta">{{ r.generated_at }}</span>
+        </li>
+        {% endfor %}
+    </ul>
+    {% else %}
+    <p style="color: var(--text-secondary);">Reports are auto-generated when students submit quizzes.</p>
+    {% endif %}
+</section>
+
+<p style="margin-top: 24px;">
+    <a href="{{ url_for('classroom_view', classroom_id=classroom.id) }}" class="btn btn-ghost">← Back to classroom</a>
+</p>
+{% endblock %}

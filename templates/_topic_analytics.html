@@ -1,0 +1,82 @@
+{# Topic analytics table + Chart.js bar chart. Expects: topic_stats (list), chart_id (unique string) #}
+{% if topic_stats %}
+<section class="analytics-section card">
+    <h2 class="section-title">Topic-wise performance</h2>
+    <div class="analytics-table-wrap">
+        <table class="analytics-table">
+            <thead>
+                <tr>
+                    <th>Topic</th>
+                    <th>Attempted</th>
+                    <th>Correct</th>
+                    <th>Accuracy</th>
+                    <th>Level</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for row in topic_stats %}
+                <tr>
+                    <td>{{ row.topic }}</td>
+                    <td>{{ row.attempted }}</td>
+                    <td>{{ row.correct }}</td>
+                    <td>{{ row.accuracy_pct }}%</td>
+                    <td><span class="badge {{ classification_css(row.classification) }}">{{ row.classification }}</span></td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    <div class="chart-container" style="margin-top:20px;">
+        <canvas id="{{ chart_id }}"></canvas>
+    </div>
+</section>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script>
+(function() {
+    var canvas = document.getElementById('{{ chart_id }}');
+    if (!canvas || typeof Chart === 'undefined') return;
+    var labels = {{ topic_stats | map(attribute='topic') | list | tojson }};
+    var data   = {{ topic_stats | map(attribute='accuracy_pct') | list | tojson }};
+    var colors = data.map(function(v) {
+        if (v >= 80) return 'rgba(16,185,129,0.8)';
+        if (v >= 50) return 'rgba(245,158,11,0.8)';
+        return 'rgba(239,68,68,0.8)';
+    });
+    new Chart(canvas, {
+        type: 'bar',
+        data: {
+            labels: labels,
+            datasets: [{
+                label: 'Accuracy %',
+                data: data,
+                backgroundColor: colors,
+                borderRadius: 8,
+                borderSkipped: false
+            }]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            scales: {
+                x: { ticks: { color: '#8b9cbf' }, grid: { color: 'rgba(255,255,255,0.05)' } },
+                y: {
+                    beginAtZero: true, max: 100,
+                    ticks: { callback: function(v) { return v + '%'; }, color: '#8b9cbf' },
+                    grid: { color: 'rgba(255,255,255,0.05)' }
+                }
+            },
+            plugins: {
+                legend: { display: false },
+                tooltip: {
+                    backgroundColor: '#1e2535',
+                    titleColor: '#eef2ff',
+                    bodyColor: '#8b9cbf',
+                    borderColor: 'rgba(255,255,255,0.1)',
+                    borderWidth: 1
+                }
+            }
+        }
+    });
+})();
+</script>
+{% endif %}

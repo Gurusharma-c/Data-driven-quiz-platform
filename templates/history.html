@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}Quiz history - Quizworld{% endblock %}
+
+{% block content %}
+<h1 class="page-title">Quiz history</h1>
+<p style="color: var(--text-secondary); margin-bottom: 24px;">Previously attempted quizzes. Reopen any attempt to review questions and answers.</p>
+
+<div class="history-list">
+    {% for a in attempts %}
+    <div class="history-item">
+        <div>
+            <a href="{{ url_for('attempt_results', attempt_id=a.attempt_id) }}">{{ a.quiz_title }}</a>
+            <span class="card-meta"> — {{ a.classroom_name }}</span>
+        </div>
+        <div>
+            <span class="history-score">{{ a.score }}/{{ a.total_questions }}</span>
+            <span class="card-meta"> · {{ a.submitted_at or '—' }}</span>
+            <a href="{{ url_for('attempt_results', attempt_id=a.attempt_id) }}" class="btn btn-secondary" style="margin-left: 12px;">Review</a>
+        </div>
+    </div>
+    {% endfor %}
+</div>
+
+{% if not attempts %}
+<p style="color: var(--text-secondary);">No quiz attempts yet. Join a classroom and attempt a quiz to see your history here.</p>
+{% endif %}
+
+{% if topic_stats %}
+<section class="card analytics-section" style="margin-top: 24px;">
+    <h2 class="section-title">Your topic summary (all attempts)</h2>
+    <div class="analytics-table-wrap">
+        <table class="analytics-table">
+            <thead>
+                <tr>
+                    <th>Topic</th>
+                    <th>Attempted</th>
+                    <th>Correct</th>
+                    <th>Accuracy</th>
+                    <th>Level</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for row in topic_stats %}
+                <tr>
+                    <td>{{ row.topic }}</td>
+                    <td>{{ row.attempted }}</td>
+                    <td>{{ row.correct }}</td>
+                    <td>{{ row.accuracy_pct }}%</td>
+                    <td><span class="badge {{ classification_css(row.classification) }}">{{ row.classification }}</span></td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</section>
+{% endif %}
+
+<p style="margin-top: 24px;">
+    <a href="{{ url_for('student_performance') }}" class="btn btn-secondary">Full performance dashboard</a>
+    <a href="{{ url_for('dashboard') }}" class="btn btn-ghost">← Back to dashboard</a>
+</p>
+{% endblock %}

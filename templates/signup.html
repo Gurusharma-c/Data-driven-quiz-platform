@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}Sign up — Quizworld{% endblock %}
+{% block body_class %}auth-page{% endblock %}
+{% block nav %}{% endblock %}
+
+{% block content %}
+<div class="auth-card">
+    <div class="auth-logo">QUIZWORLD</div>
+    <h1>Create account</h1>
+    <p class="auth-sub">Join and start learning today.</p>
+    <form method="post" action="{{ url_for('signup') }}">
+        <div class="form-group">
+            <label for="username">Username</label>
+            <input type="text" id="username" name="username" class="form-control" required
+                   placeholder="johndoe" value="{{ request.form.username or '' }}" autocomplete="username">
+        </div>
+        <div class="form-group">
+            <label for="email">Email</label>
+            <input type="email" id="email" name="email" class="form-control" required
+                   placeholder="you@example.com" value="{{ request.form.email or '' }}" autocomplete="email">
+        </div>
+        <div class="form-group">
+            <label for="password">Password</label>
+            <input type="password" id="password" name="password" class="form-control" required
+                   placeholder="At least 6 characters" autocomplete="new-password" minlength="6">
+        </div>
+        <button type="submit" class="btn btn-primary">Create account →</button>
+    </form>
+    <p class="footer-link">Already have an account? <a href="{{ url_for('login') }}">Log in</a></p>
+</div>
+
+<style>
+.auth-logo {
+    font-family: var(--font-display);
+    font-size: 14px;
+    font-weight: 800;
+    letter-spacing: 0.1em;
+    background: linear-gradient(135deg, #818cf8, #f59e0b);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    background-clip: text;
+    text-align: center;
+    margin-bottom: 20px;
+}
+.auth-sub {
+    text-align: center;
+    color: var(--text-muted);
+    font-size: 14px;
+    margin-top: -16px;
+    margin-bottom: 28px;
+}
+</style>
+{% endblock %}

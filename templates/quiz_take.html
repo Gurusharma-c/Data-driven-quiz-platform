@@ -1,0 +1,177 @@
+{% extends "base.html" %}
+{% block title %}Quiz: {{ quiz.title }} — Quizworld{% endblock %}
+
+{% block content %}
+<div class="quiz-take-header">
+    <div>
+        <h1>{{ quiz.title }}</h1>
+        <p style="color:var(--text-muted);font-size:13px;margin-top:4px;">
+            <span id="q-progress">Question 1 of {{ questions|length }}</span>
+        </p>
+    </div>
+    <div class="timer" id="timer">--:--</div>
+</div>
+
+<div class="progress-bar-wrap" style="margin-bottom:20px;">
+    <div class="progress-bar" id="progress-bar"></div>
+</div>
+
+<form id="quiz-form">
+    <input type="hidden" name="classroom_id" value="{{ classroom_id }}">
+    <input type="hidden" name="quiz_id" value="{{ quiz.id }}">
+    {% for q in questions %}
+    <div class="question-card" data-question-id="{{ q.id }}" data-time-limit="{{ q.time_limit_seconds or '' }}">
+        <h3>{{ q.question_text }}</h3>
+        <div class="options-list">
+            {% for opt in q.options %}
+            <label class="option-label">
+                <input type="radio" name="q_{{ q.id }}" value="{{ opt.id }}">
+                <span class="option-text">{{ opt.option_text }}</span>
+            </label>
+            {% endfor %}
+        </div>
+    </div>
+    {% endfor %}
+
+    <div class="quiz-nav">
+        <button type="button" class="btn btn-secondary" id="prev-btn" style="display:none;">← Previous</button>
+        <button type="button" class="btn btn-primary" id="next-btn">Next →</button>
+        <button type="submit" class="btn btn-success" id="submit-btn" style="display:none;">Submit quiz ✓</button>
+    </div>
+</form>
+
+<style>
+.progress-bar-wrap {
+    height: 4px;
+    background: var(--bg3);
+    border-radius: 2px;
+    overflow: hidden;
+}
+.progress-bar {
+    height: 100%;
+    background: linear-gradient(90deg, var(--accent), var(--accent-2));
+    border-radius: 2px;
+    transition: width 0.3s ease;
+    width: 0%;
+}
+</style>
+
+<script>
+(function() {
+    var questions = document.querySelectorAll('.question-card');
+    var total = questions.length;
+    var currentIndex = 0;
+    var timerEl = document.getElementById('timer');
+    var progressBar = document.getElementById('progress-bar');
+    var qProgress = document.getElementById('q-progress');
+    var startTime = Date.now();
+
+    var timingMode = '{{ quiz.timing_mode }}';
+    var overallSeconds = {{ quiz.overall_time_seconds or 0 }};
+    var perQuestionSeconds = [];
+    questions.forEach(function(card) {
+        var t = card.dataset.timeLimit;
+        perQuestionSeconds.push(t ? parseInt(t, 10) : 0);
+    });
+
+    var overallTimer = null, questionTimer = null;
+    var remainingOverall = overallSeconds, questionEndTime = 0;
+
+    function updateProgress(index) {
+        progressBar.style.width = ((index + 1) / total * 100) + '%';
+        qProgress.textContent = 'Question ' + (index + 1) + ' of ' + total;
+    }
+
+    function showQuestion(index) {
+        questions.forEach(function(q, i) { q.style.display = i === index ? 'block' : 'none'; });
+        currentIndex = index;
+        updateProgress(index);
+        document.getElementById('prev-btn').style.display = index > 0 ? 'inline-flex' : 'none';
+        document.getElementById('next-btn').style.display = index < total - 1 ? 'inline-flex' : 'none';
+        document.getElementById('submit-btn').style.display = index === total - 1 ? 'inline-flex' : 'none';
+
+        if (timingMode === 'per_question' && perQuestionSeconds[index] > 0) {
+            if (questionTimer) clearInterval(questionTimer);
+            questionEndTime = Date.now() + perQuestionSeconds[index] * 1000;
+            questionTimer = setInterval(function() {
+                var left = Math.max(0, Math.ceil((questionEndTime - Date.now()) / 1000));
+                timerEl.textContent = Math.floor(left / 60) + ':' + (left % 60 < 10 ? '0' : '') + (left % 60);
+                timerEl.classList.toggle('warning', left <= 10);
+                if (left <= 0) {
+                    clearInterval(questionTimer);
+                    if (currentIndex < total - 1) showQuestion(currentIndex + 1);
+                    else submitQuiz();
+                }
+            }, 200);
+        }
+    }
+
+    function startOverallTimer() {
+        if (overallSeconds <= 0) return;
+        remainingOverall = overallSeconds;
+        overallTimer = setInterval(function() {
+            remainingOverall--;
+            var m = Math.floor(remainingOverall / 60), s = remainingOverall % 60;
+            timerEl.textContent = m + ':' + (s < 10 ? '0' : '') + s;
+            timerEl.classList.toggle('warning', remainingOverall <= 10);
+            if (remainingOverall <= 0) { clearInterval(overallTimer); submitQuiz(); }
+        }, 1000);
+    }
+
+    function submitQuiz() {
+        if (overallTimer) clearInterval(overallTimer);
+        if (questionTimer) clearInterval(questionTimer);
+        var timeTaken = Math.round((Date.now() - startTime) / 1000);
+        var answers = {};
+        document.querySelectorAll('input[type="radio"]:checked').forEach(function(input) {
+            if (input.name && input.name.indexOf('q_') === 0)
+                answers[input.name.replace('q_', '')] = parseInt(input.value, 10);
+        });
+        var btn = document.getElementById('submit-btn');
+        btn.disabled = true; btn.textContent = 'Submitting…';
+        fetch('{{ url_for("quiz_submit", classroom_id=classroom_id, quiz_id=quiz.id) }}', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ answers: answers, time_taken_seconds: timeTaken })
+        })
+        .then(function(r) { return r.json(); })
+        .then(function(data) {
+            if (data.ok) window.location.href = '/attempt/' + data.attempt_id;
+            else alert(data.error || 'Submit failed');
+        })
+        .catch(function() { alert('Submit failed'); });
+    }
+
+    document.getElementById('prev-btn').addEventListener('click', function() {
+        if (questionTimer) clearInterval(questionTimer);
+        showQuestion(currentIndex - 1);
+    });
+    document.getElementById('next-btn').addEventListener('click', function() {
+        if (questionTimer) clearInterval(questionTimer);
+        showQuestion(currentIndex + 1);
+    });
+    document.getElementById('submit-btn').addEventListener('click', function(e) { e.preventDefault(); submitQuiz(); });
+    document.getElementById('quiz-form').addEventListener('submit', function(e) { e.preventDefault(); submitQuiz(); });
+
+    showQuestion(0);
+    if (timingMode === 'overall' && overallSeconds > 0) {
+        var m = Math.floor(overallSeconds / 60), s = overallSeconds % 60;
+        timerEl.textContent = m + ':' + (s < 10 ? '0' : '') + s;
+        startOverallTimer();
+    } else if (timingMode === 'per_question' && perQuestionSeconds[0] > 0) {
+        questionEndTime = Date.now() + perQuestionSeconds[0] * 1000;
+        questionTimer = setInterval(function() {
+            var left = Math.max(0, Math.ceil((questionEndTime - Date.now()) / 1000));
+            timerEl.textContent = Math.floor(left / 60) + ':' + (left % 60 < 10 ? '0' : '') + (left % 60);
+            timerEl.classList.toggle('warning', left <= 10);
+            if (left <= 0) {
+                clearInterval(questionTimer);
+                if (total > 1) showQuestion(1); else submitQuiz();
+            }
+        }, 200);
+    } else {
+        timerEl.textContent = '∞';
+    }
+})();
+</script>
+{% endblock %}

@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% block title %}New quiz — Quizworld{% endblock %}
+
+{% block content %}
+<div class="classroom-header">
+    <h1>Create quiz</h1>
+    <p class="code">Classroom: {{ classroom.name }}</p>
+</div>
+
+<form method="post" action="{{ url_for('quiz_new', classroom_id=classroom_id) }}" class="card quiz-form">
+    <div class="form-group">
+        <label for="title">Quiz title</label>
+        <input type="text" id="title" name="title" class="form-control" required placeholder="e.g. Week 1 – Introduction">
+    </div>
+
+    <div class="form-group">
+        <label>Timing mode</label>
+        <div style="display:flex;flex-direction:column;gap:12px;">
+            <label class="radio-row">
+                <input type="radio" name="timing_mode" value="overall" checked>
+                <div>
+                    <strong>Overall timer</strong>
+                    <span>One time limit for the whole quiz</span>
+                </div>
+            </label>
+            <label class="radio-row">
+                <input type="radio" name="timing_mode" value="per_question">
+                <div>
+                    <strong>Per-question timer</strong>
+                    <span>Set individual time limits per question</span>
+                </div>
+            </label>
+        </div>
+    </div>
+
+    <div class="form-group" id="overall-time-group">
+        <label for="overall_time">Overall time (seconds)</label>
+        <input type="number" id="overall_time" name="overall_time" class="form-control" min="1" value="300" placeholder="e.g. 300 = 5 minutes">
+    </div>
+
+    <button type="submit" class="btn btn-primary">Create and add questions →</button>
+</form>
+
+<p style="margin-top:16px;">
+    <a href="{{ url_for('classroom_view', classroom_id=classroom_id) }}" class="btn btn-ghost">← Back to classroom</a>
+</p>
+
+<style>
+.radio-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 14px 16px;
+    background: var(--bg3);
+    border: 2px solid var(--border);
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+    transition: all var(--transition);
+}
+.radio-row:hover { border-color: var(--accent); }
+.radio-row:has(input:checked) { border-color: var(--accent); background: rgba(99,102,241,0.08); }
+.radio-row input { margin-top: 3px; accent-color: var(--accent); width:16px; height:16px; flex-shrink:0; }
+.radio-row strong { display:block; font-size:14px; }
+.radio-row span { font-size:12px; color:var(--text-muted); }
+</style>
+
+<script>
+document.querySelectorAll('input[name="timing_mode"]').forEach(function(radio) {
+    radio.addEventListener('change', function() {
+        document.getElementById('overall-time-group').style.display = this.value === 'overall' ? 'block' : 'none';
+    });
+});
+</script>
+{% endblock %}

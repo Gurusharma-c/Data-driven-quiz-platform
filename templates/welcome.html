@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}Welcome — Quizworld{% endblock %}
+{% block body_class %}body-welcome{% endblock %}
+{% block nav %}{% endblock %}
+
+{% block content %}
+<div class="welcome-card">
+    <div class="welcome-badge">✦ Learning Made Continuous</div>
+    <h1>QUIZ</h1>
+    <p class="welcome-text">Create quiz classrooms, participate in live quizzes, and track your performance over time. Join, attempt, and grow — all in a few clicks.</p>
+    <div class="welcome-actions">
+        <a href="{{ url_for('login') }}" class="btn btn-primary">Log in</a>
+        <a href="{{ url_for('signup') }}" class="btn btn-secondary">Sign up </a>
+    </div>
+    <div class="welcome-features">
+        <div class="feature-pill">📊 Analytics</div>
+        <div class="feature-pill">⏱ Live Timers</div>
+        <div class="feature-pill">🏆 Leaderboards</div>
+        <div class="feature-pill">📧 Reports</div>
+    </div>
+</div>
+
+<style>
+.welcome-badge {
+    display: inline-block;
+    padding: 6px 16px;
+    background: rgba(99,102,241,0.12);
+    border: 1px solid rgba(99,102,241,0.3);
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    color: #a5b4fc;
+    text-transform: uppercase;
+    margin-bottom: 20px;
+}
+.welcome-features {
+    display: flex;
+    gap: 8px;
+    justify-content: center;
+    flex-wrap: wrap;
+    margin-top: 32px;
+}
+.feature-pill {
+    padding: 7px 16px;
+    background: var(--bg2);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-secondary);
+}
+</style>
+{% endblock %}

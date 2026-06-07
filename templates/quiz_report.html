@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block title %}Report — {{ quiz.title }} — Quizworld{% endblock %}
+
+{% block content %}
+<div class="classroom-header">
+    <h1>Quiz Summary Report</h1>
+    <p class="code">{{ report.quiz_name or quiz.title }} · {{ report.classroom_name or classroom.name }}</p>
+    {% if report.generated_at %}<p style="color:var(--text-muted);font-size:13px;">Generated {{ report.generated_at }}</p>{% endif %}
+</div>
+
+<div class="stats-grid">
+    <div class="stat-card">
+        <span class="stat-label">Participants</span>
+        <span class="stat-value">{{ report.total_participants }}/{{ report.total_students }}</span>
+    </div>
+    <div class="stat-card">
+        <span class="stat-label">Attendance</span>
+        <span class="stat-value">{{ report.attendance_percentage }}%</span>
+    </div>
+    <div class="stat-card">
+        <span class="stat-label">Avg Score</span>
+        <span class="stat-value">{{ report.average_score }}</span>
+    </div>
+    <div class="stat-card">
+        <span class="stat-label">Highest</span>
+        <span class="stat-value stat-success">{{ report.highest_score }}</span>
+    </div>
+    <div class="stat-card">
+        <span class="stat-label">Lowest</span>
+        <span class="stat-value stat-danger">{{ report.lowest_score }}</span>
+    </div>
+</div>
+
+<section class="card analytics-section">
+    <h2 class="section-title">🏆 Top 5 performers</h2>
+    {% if report.top_performers %}
+    <div class="analytics-table-wrap">
+        <table class="analytics-table">
+            <thead>
+                <tr><th>Rank</th><th>Student</th><th>Score</th><th>Submitted</th></tr>
+            </thead>
+            <tbody>
+                {% for p in report.top_performers %}
+                <tr>
+                    <td>
+                        {% if loop.index == 1 %}<span style="font-size:18px;">🥇</span>
+                        {% elif loop.index == 2 %}<span style="font-size:18px;">🥈</span>
+                        {% elif loop.index == 3 %}<span style="font-size:18px;">🥉</span>
+                        {% else %}#{{ loop.index }}{% endif %}
+                    </td>
+                    <td style="font-weight:700;">{{ p.username }}</td>
+                    <td>{{ p.score }}/{{ p.total_questions }}</td>
+                    <td style="color:var(--text-muted);font-size:13px;">{{ p.submitted_at or '—' }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <p style="color: var(--text-secondary);">No submissions yet.</p>
+    {% endif %}
+</section>
+
+{% if report.topic_breakdown %}
+    {% with topic_stats=report.topic_breakdown, chart_id='report-topic-chart' %}
+        {% include '_topic_analytics.html' %}
+    {% endwith %}
+{% endif %}
+
+<p style="margin-top:24px;display:flex;gap:10px;flex-wrap:wrap;">
+    <form method="POST" action="{{ url_for('quiz_report_generate', classroom_id=classroom.id, quiz_id=quiz.id) }}">
+        <button type="submit" class="btn btn-secondary">Regenerate report</button>
+    </form>
+    <a href="{{ url_for('quiz_attendance_view', classroom_id=classroom.id, quiz_id=quiz.id) }}" class="btn btn-secondary">Attendance</a>
+    <a href="{{ url_for('host_analytics', classroom_id=classroom.id) }}" class="btn btn-ghost">← Analytics dashboard</a>
+</p>
+{% endblock %}

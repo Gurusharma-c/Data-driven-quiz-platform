@@ -1,0 +1,139 @@
+{% extends "base.html" %}
+{% block title %}Attendance — {{ quiz.title }} — Quizworld{% endblock %}
+
+{% block content %}
+<div class="classroom-header">
+    <h1>Attendance & Re-attempts</h1>
+    <p class="code">{{ quiz.title }} · {{ classroom.name }}</p>
+</div>
+
+<div class="stats-grid">
+    <div class="stat-card">
+        <span class="stat-label">Total Students</span>
+        <span class="stat-value">{{ attendance.total_students }}</span>
+    </div>
+    <div class="stat-card">
+        <span class="stat-label">Present</span>
+        <span class="stat-value stat-success">{{ attendance.present_count }}</span>
+    </div>
+    <div class="stat-card">
+        <span class="stat-label">Absent</span>
+        <span class="stat-value stat-danger">{{ attendance.absent_count }}</span>
+    </div>
+    <div class="stat-card">
+        <span class="stat-label">Attendance Rate</span>
+        <span class="stat-value">{{ attendance.attendance_percentage }}%</span>
+    </div>
+</div>
+
+<div class="chart-row" style="margin-bottom:24px;">
+    <div class="card chart-card" style="max-width:320px;">
+        <h3 class="section-title" style="margin-bottom:12px;">Breakdown</h3>
+        <div class="chart-container">
+            <canvas id="attendance-pie"></canvas>
+        </div>
+    </div>
+</div>
+
+<section class="card analytics-section">
+    <h2 class="section-title">Student roster</h2>
+    <p style="color:var(--text-muted);font-size:13px;margin-bottom:16px;">
+        Click <strong>+ Grant Attempt</strong> to allow a student one more retake.
+    </p>
+    {% if attendance.students %}
+    <div class="analytics-table-wrap">
+        <table class="analytics-table">
+            <thead>
+                <tr>
+                    <th>Student</th>
+                    <th>Status</th>
+                    <th>Attempts</th>
+                    <th>Started</th>
+                    <th>Submitted</th>
+                    <th>Score</th>
+                    <th>Action</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for s in attendance.students %}
+                <tr>
+                    <td style="font-weight:600;">{{ s.username }}</td>
+                    <td>
+                        {% if s.status == 'Present' %}
+                        <span class="badge badge-success">✓ Present</span>
+                        {% else %}
+                        <span class="badge badge-danger">✗ Absent</span>
+                        {% endif %}
+                    </td>
+                    <td>
+                        <span style="font-weight:700;">{{ s.attempts_used }}</span>
+                        <span style="color:var(--text-muted);">/{{ s.max_attempts }}</span>
+                    </td>
+                    <td style="color:var(--text-muted);font-size:13px;">{{ s.started_at or '—' }}</td>
+                    <td style="color:var(--text-muted);font-size:13px;">{{ s.submitted_at or '—' }}</td>
+                    <td>
+                        {% if s.score is not none %}
+                            <span style="font-weight:700;">{{ s.score }}/{{ s.total_questions }}</span>
+                            <span style="color:var(--text-muted);"> ({{ ((s.score / s.total_questions) * 100)|round(0)|int if s.total_questions else 0 }}%)</span>
+                        {% else %}—{% endif %}
+                    </td>
+                    <td>
+                        <form method="POST"
+                              action="{{ url_for('quiz_grant_attempt', classroom_id=classroom.id, quiz_id=quiz.id, student_id=s.user_id) }}"
+                              style="display:inline;"
+                              onsubmit="return confirm('Grant one extra attempt to {{ s.username }}?');">
+                            <button type="submit" class="btn btn-primary btn-sm">+ Grant</button>
+                        </form>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <p style="color: var(--text-secondary);">No students have joined this classroom yet.</p>
+    {% endif %}
+</section>
+
+<p style="margin-top: 24px; display:flex; gap:10px; flex-wrap:wrap;">
+    <a href="{{ url_for('quiz_edit', classroom_id=classroom.id, quiz_id=quiz.id) }}" class="btn btn-secondary">✏ Edit Quiz</a>
+    <a href="{{ url_for('quiz_report_view', classroom_id=classroom.id, quiz_id=quiz.id) }}" class="btn btn-primary">View Report →</a>
+    <form method="POST" action="{{ url_for('quiz_report_generate', classroom_id=classroom.id, quiz_id=quiz.id) }}" style="display:inline;">
+        <button type="submit" class="btn btn-ghost">Regenerate Report</button>
+    </form>
+    <a href="{{ url_for('classroom_view', classroom_id=classroom.id) }}" class="btn btn-ghost">← Back to classroom</a>
+</p>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script>
+(function() {
+    var canvas = document.getElementById('attendance-pie');
+    if (!canvas) return;
+    new Chart(canvas, {
+        type: 'doughnut',
+        data: {
+            labels: ['Present', 'Absent'],
+            datasets: [{
+                data: [{{ attendance.present_count }}, {{ attendance.absent_count }}],
+                backgroundColor: ['rgba(16,185,129,0.8)', 'rgba(239,68,68,0.8)'],
+                borderColor: ['#10b981', '#ef4444'],
+                borderWidth: 2,
+                hoverOffset: 4
+            }]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            cutout: '65%',
+            plugins: {
+                legend: { labels: { color: '#eef2ff', font: { family: 'Nunito', weight: '600' } } },
+                tooltip: {
+                    backgroundColor: '#1e2535', titleColor: '#eef2ff',
+                    bodyColor: '#8b9cbf', borderColor: 'rgba(255,255,255,0.1)', borderWidth: 1
+                }
+            }
+        }
+    });
+})();
+</script>
+{% endblock %}

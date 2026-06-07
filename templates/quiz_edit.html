@@ -1,0 +1,156 @@
+{% extends "base.html" %}
+{% block title %}Edit — {{ quiz.title }} — Quizworld{% endblock %}
+
+{% block content %}
+<div class="classroom-header">
+    <h1>{{ quiz.title }}</h1>
+    <p class="code">
+        Timing: {{ quiz.timing_mode }}{% if quiz.overall_time_seconds %} · {{ quiz.overall_time_seconds }}s overall{% endif %} ·
+        {% if quiz.is_published %}
+            <span style="color:var(--success);">✓ Published</span>
+        {% else %}
+            <span style="color:var(--warning);">Draft</span>
+        {% endif %}
+    </p>
+</div>
+
+{% if quiz.is_published %}
+<div class="card" style="background:rgba(16,185,129,0.08);border-left:3px solid var(--success);padding:14px 18px;margin-bottom:20px;">
+    <strong style="color:#6ee7b7;">📢 This quiz is live.</strong>
+    <span style="color:var(--text-secondary);"> You can still add or remove questions — click <em>Update Live Quiz</em> when done.</span>
+</div>
+{% endif %}
+
+<div class="card" style="margin-bottom:20px;">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;">
+        <h2 style="font-size:16px;font-weight:700;">
+            Questions
+            <span style="font-size:13px;font-weight:500;color:var(--text-muted);margin-left:6px;">{{ questions|length }} total</span>
+        </h2>
+    </div>
+    <div class="questions-list">
+        {% for q in questions %}
+        <div class="question-block" id="qblock-{{ q.id }}">
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;">
+                <h4>Q{{ loop.index }}: {{ q.question_text }} <span class="topic-tag">{{ q.topic or 'General' }}</span></h4>
+                <button class="btn btn-ghost btn-sm delete-question-btn" data-question-id="{{ q.id }}"
+                        title="Delete" style="color:var(--danger);flex-shrink:0;border-color:rgba(239,68,68,0.2);">✕</button>
+            </div>
+            <ul style="list-style:none;margin-top:8px;display:flex;flex-direction:column;gap:4px;">
+                {% for opt in q.options %}
+                <li style="font-size:13px;color:{% if opt.is_correct %}var(--success){% else %}var(--text-muted){% endif %};">
+                    {% if opt.is_correct %}✓ {% endif %}{{ opt.option_text }}
+                </li>
+                {% endfor %}
+            </ul>
+        </div>
+        {% else %}
+        <p style="color:var(--text-muted);">No questions yet. Add your first question below.</p>
+        {% endfor %}
+    </div>
+</div>
+
+<div class="card">
+    <div class="add-question-section">
+        <h3>Add a question</h3>
+        <form id="add-question-form" style="margin-top:16px;">
+            <div class="form-group">
+                <label>Topic</label>
+                <input type="text" name="topic" class="form-control" list="topic-suggestions" required placeholder="e.g. Python Basics" value="General">
+                <datalist id="topic-suggestions">
+                    {% for t in topic_suggestions %}<option value="{{ t }}"></option>{% endfor %}
+                </datalist>
+            </div>
+            <div class="form-group">
+                <label>Question</label>
+                <input type="text" name="question_text" class="form-control" required placeholder="Enter question text">
+            </div>
+            {% if quiz.timing_mode == 'per_question' %}
+            <div class="form-group">
+                <label>Time limit (seconds)</label>
+                <input type="number" name="time_limit_seconds" class="form-control" min="1" placeholder="e.g. 60">
+            </div>
+            {% endif %}
+            <div class="form-group">
+                <label>Options <span style="font-weight:normal;font-size:12px;color:var(--text-muted);">— select the correct answer</span></label>
+                {% for i in range(1, 5) %}
+                <div class="option-row">
+                    <input type="radio" name="correct_option" value="{{ i - 1 }}" {% if loop.first %}required{% endif %} title="Mark as correct">
+                    <input type="text" name="option_{{ i }}" class="form-control" placeholder="Option {{ i }}" required>
+                </div>
+                {% endfor %}
+            </div>
+            <button type="submit" class="btn btn-primary" id="add-btn">＋ Add Question</button>
+        </form>
+    </div>
+</div>
+
+<div style="margin-top:24px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+    {% if questions %}
+    <form method="POST" action="{{ url_for('quiz_publish', classroom_id=classroom_id, quiz_id=quiz.id) }}" style="display:inline;">
+        {% if quiz.is_published %}
+        <button type="submit" class="btn btn-success" onclick="return confirm('Push updated questions to students now?');">📤 Update Live Quiz</button>
+        {% else %}
+        <button type="submit" class="btn btn-success" onclick="return confirm('Publish this quiz? Students will see and attempt it.');">📤 Publish Quiz</button>
+        {% endif %}
+    </form>
+    {% else %}
+    <span style="color:var(--text-muted);font-size:13px;">⚠ Add at least one question before publishing</span>
+    {% endif %}
+    <a href="{{ url_for('quiz_attendance_view', classroom_id=classroom_id, quiz_id=quiz.id) }}" class="btn btn-secondary">👥 Attendance</a>
+    <a href="{{ url_for('classroom_view', classroom_id=classroom_id) }}" class="btn btn-ghost">← Back to classroom</a>
+</div>
+
+<script>
+(function() {
+    var form = document.getElementById('add-question-form');
+    var actionUrl = '{{ url_for("quiz_edit", classroom_id=classroom_id, quiz_id=quiz.id) }}';
+
+    form.addEventListener('submit', function(e) {
+        e.preventDefault();
+        var btn = document.getElementById('add-btn');
+        btn.disabled = true; btn.textContent = 'Adding…';
+        var fd = new FormData(form);
+        var options = [];
+        [1,2,3,4].forEach(function(i) {
+            var t = (fd.get('option_' + i) || '').trim();
+            if (t) options.push({ option_text: t, is_correct: parseInt(fd.get('correct_option'), 10) === i - 1 ? 1 : 0 });
+        });
+        var payload = {
+            question_text: fd.get('question_text'),
+            topic: fd.get('topic') || 'General',
+            time_limit_seconds: fd.get('time_limit_seconds') ? parseInt(fd.get('time_limit_seconds'), 10) : null,
+            options: options
+        };
+        fetch(actionUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+            body: JSON.stringify(payload)
+        })
+        .then(function(r) { return r.json().then(function(j) { return r.ok ? j : Promise.reject(j); }); })
+        .then(function() { window.location.reload(); })
+        .catch(function(err) {
+            alert(err.error || 'Failed to add question');
+            btn.disabled = false; btn.textContent = '＋ Add Question';
+        });
+    });
+
+    document.querySelectorAll('.delete-question-btn').forEach(function(btn) {
+        btn.addEventListener('click', function() {
+            var qid = btn.dataset.questionId;
+            if (!confirm('Delete this question?')) return;
+            fetch(actionUrl + '/question/' + qid + '/delete', {
+                method: 'POST',
+                headers: { 'X-Requested-With': 'XMLHttpRequest' }
+            })
+            .then(function(r) { return r.json(); })
+            .then(function(j) {
+                if (j.ok) { var b = document.getElementById('qblock-' + qid); if (b) b.remove(); }
+                else alert(j.error || 'Failed to delete');
+            })
+            .catch(function() { alert('Failed to delete question'); });
+        });
+    });
+})();
+</script>
+{% endblock %}
