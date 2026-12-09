@@ -59,13 +59,17 @@ def test_rag_tables_have_expected_columns_and_defaults(rag_database):
                 "SELECT name FROM sqlite_master WHERE type = 'table'"
             )
         }
-        assert {'rag_documents', 'rag_chunks'} <= tables
+        assert {'rag_documents', 'rag_chunks', 'rag_question_drafts'} <= tables
 
         document_columns = {
             row['name'] for row in conn.execute('PRAGMA table_info(rag_documents)')
         }
         chunk_columns = {
             row['name'] for row in conn.execute('PRAGMA table_info(rag_chunks)')
+        }
+        draft_columns = {
+            row['name']
+            for row in conn.execute('PRAGMA table_info(rag_question_drafts)')
         }
     assert {
         'id', 'quiz_id', 'uploaded_by_user_id', 'original_filename', 'stored_path',
@@ -76,6 +80,10 @@ def test_rag_tables_have_expected_columns_and_defaults(rag_database):
         'id', 'document_id', 'chunk_index', 'source_page_number',
         'chroma_vector_id', 'created_at',
     } <= chunk_columns
+    assert {
+        'id', 'quiz_id', 'created_by_user_id', 'topic', 'draft_json',
+        'created_at', 'updated_at',
+    } <= draft_columns
 
 
 def test_migration_is_idempotent_and_preserves_existing_records(rag_database):
@@ -110,6 +118,43 @@ def test_migration_is_idempotent_and_preserves_existing_records(rag_database):
             table: [tuple(row) for row in conn.execute('PRAGMA table_info({})'.format(table))]
             for table in existing_schema
         }
+        assert conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
+            ('rag_question_drafts',),
+        ).fetchone()
+
+
+def test_draft_migration_is_idempotent_and_foreign_keys_cascade(rag_database):
+    with db_module.get_db() as conn:
+        conn.execute('DROP TABLE rag_question_drafts')
+        db_module.run_migrations(conn)
+        db_module.run_migrations(conn)
+        cursor = conn.execute(
+            '''
+            INSERT INTO rag_question_drafts
+                (quiz_id, created_by_user_id, topic, draft_json)
+            VALUES (?, ?, 'Biology', '{}')
+            ''',
+            (rag_database['quiz_id'], rag_database['user_id']),
+        )
+        draft_id = cursor.lastrowid
+        assert conn.execute(
+            'SELECT COUNT(*) FROM rag_question_drafts WHERE id = ?',
+            (draft_id,),
+        ).fetchone()[0] == 1
+        foreign_keys = {
+            row['table']: row['on_delete']
+            for row in conn.execute(
+                'PRAGMA foreign_key_list(rag_question_drafts)'
+            ).fetchall()
+        }
+        assert foreign_keys == {'quizzes': 'CASCADE', 'users': 'CASCADE'}
+
+        conn.execute('DELETE FROM quizzes WHERE id = ?', (rag_database['quiz_id'],))
+        assert conn.execute(
+            'SELECT COUNT(*) FROM rag_question_drafts WHERE id = ?',
+            (draft_id,),
+        ).fetchone()[0] == 0
 
 
 def test_database_allows_only_one_document_per_quiz(rag_database):

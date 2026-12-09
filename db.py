@@ -94,6 +94,19 @@ def run_migrations(conn):
             FOREIGN KEY (document_id) REFERENCES rag_documents(id) ON DELETE CASCADE
         )
     ''')
+    cur.execute('''
+        CREATE TABLE IF NOT EXISTS rag_question_drafts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            quiz_id INTEGER NOT NULL,
+            created_by_user_id INTEGER NOT NULL,
+            topic TEXT NOT NULL,
+            draft_json TEXT NOT NULL,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (quiz_id) REFERENCES quizzes(id) ON DELETE CASCADE,
+            FOREIGN KEY (created_by_user_id) REFERENCES users(id) ON DELETE CASCADE
+        )
+    ''')
 
     if not _column_exists(cur, 'questions', 'topic'):
         cur.execute("ALTER TABLE questions ADD COLUMN topic TEXT NOT NULL DEFAULT 'General'")
@@ -188,6 +201,7 @@ def run_migrations(conn):
     cur.execute('CREATE INDEX IF NOT EXISTS idx_rag_documents_uploaded_by ON rag_documents(uploaded_by_user_id)')
     cur.execute('CREATE INDEX IF NOT EXISTS idx_rag_documents_status_created ON rag_documents(processing_status, created_at)')
     cur.execute('CREATE INDEX IF NOT EXISTS idx_rag_chunks_document_page ON rag_chunks(document_id, source_page_number)')
+    cur.execute('CREATE INDEX IF NOT EXISTS idx_rag_question_drafts_quiz_owner ON rag_question_drafts(quiz_id, created_by_user_id)')
 
 def init_db():
     """Create all tables if they do not exist."""

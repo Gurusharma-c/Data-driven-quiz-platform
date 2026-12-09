@@ -56,9 +56,16 @@
     <p style="color:var(--text-secondary);margin:8px 0 12px;">
         {{ rag_document.original_filename }} · {{ rag_document.file_type|upper }} ·
         {{ rag_document.chunk_count }} chunks · {{ rag_document.processing_status }}
+        · <span id="rag-index-status">
+            {% if rag_document.is_indexed %}
+                Indexed ({{ rag_document.indexed_chunk_count }} chunks)
+            {% else %}
+                Not indexed
+            {% endif %}
+        </span>
     </p>
     {% else %}
-    <p style="color:var(--text-muted);margin:8px 0 12px;">No source document uploaded.</p>
+    <p id="rag-index-status" style="color:var(--text-muted);margin:8px 0 12px;">No source document uploaded.</p>
     {% endif %}
     <form method="POST" enctype="multipart/form-data"
           action="{{ url_for('quiz_document_upload', classroom_id=classroom_id, quiz_id=quiz.id) }}">
@@ -73,6 +80,72 @@
         </button>
     </form>
 </div>
+
+<section class="card" id="ai-question-section" style="margin-bottom:20px;">
+    <h3>Generate Questions with AI</h3>
+    <p style="color:var(--text-secondary);margin:8px 0 14px;">
+        Generated questions stay as private drafts until you review and save them.
+    </p>
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:14px;">
+        <button type="button" class="btn btn-secondary" id="rag-index-button"
+                {% if not rag_document or rag_document.processing_status != 'completed' %}disabled{% endif %}>
+            {% if rag_document and rag_document.is_indexed %}Re-index source document{% else %}Index source document{% endif %}
+        </button>
+        <span id="rag-job-status" role="status" aria-live="polite">
+            {% if rag_document and rag_document.is_indexed %}
+                Source document is indexed.
+            {% elif rag_document and rag_document.processing_status == 'completed' %}
+                Index source document before generating questions.
+            {% elif rag_document %}
+                Source document is not ready for indexing.
+            {% else %}
+                Upload a source document before indexing.
+            {% endif %}
+        </span>
+    </div>
+
+    <form id="ai-generation-form">
+        <div class="form-group">
+            <label for="ai-topic">Topic</label>
+            <input id="ai-topic" name="topic" class="form-control" type="text"
+                   maxlength="1000" required placeholder="e.g. Photosynthesis">
+        </div>
+        <div style="display:flex;gap:12px;flex-wrap:wrap;">
+            <div class="form-group">
+                <label for="ai-difficulty">Difficulty</label>
+                <select id="ai-difficulty" name="difficulty" class="form-control">
+                    <option value="easy">Easy</option>
+                    <option value="medium" selected>Medium</option>
+                    <option value="hard">Hard</option>
+                </select>
+            </div>
+            <div class="form-group">
+                <label for="ai-question-count">Number of questions</label>
+                <select id="ai-question-count" name="question_count" class="form-control">
+                    {% for count in range(1, 11) %}
+                    <option value="{{ count }}" {% if count == 5 %}selected{% endif %}>{{ count }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            {% if quiz.timing_mode == 'per_question' %}
+            <div class="form-group">
+                <label for="ai-time-limit">Optional time limit (seconds)</label>
+                <input id="ai-time-limit" class="form-control" type="number" min="1" step="1">
+            </div>
+            {% endif %}
+        </div>
+        <button type="submit" class="btn btn-primary" id="ai-generate-button"
+                {% if not rag_document or not rag_document.is_indexed %}disabled{% endif %}>
+            Generate questions
+        </button>
+    </form>
+    <p id="ai-message" role="status" aria-live="polite" style="margin:12px 0;"></p>
+    <div id="ai-drafts"></div>
+    <button type="button" class="btn btn-success" id="ai-save-selected" disabled>
+        Save selected reviewed questions
+    </button>
+    <script type="application/json" id="ai-drafts-data">{{ ai_drafts|tojson }}</script>
+</section>
 
 <div class="card">
     <div class="add-question-section">
@@ -184,6 +257,276 @@
             .catch(function() { alert('Failed to delete question'); });
         });
     });
+})();
+</script>
+<script>
+(function() {
+    var section = document.getElementById('ai-question-section');
+    var indexButton = document.getElementById('rag-index-button');
+    var generateForm = document.getElementById('ai-generation-form');
+    var generateButton = document.getElementById('ai-generate-button');
+    var saveButton = document.getElementById('ai-save-selected');
+    var draftsContainer = document.getElementById('ai-drafts');
+    var message = document.getElementById('ai-message');
+    var jobStatus = document.getElementById('rag-job-status');
+    var indexStatus = document.getElementById('rag-index-status');
+    var csrfToken = document.querySelector('meta[name="csrf-token"]').content;
+    var fieldSequence = 0;
+
+    function updateSaveButton() {
+        saveButton.disabled = !draftsContainer.querySelector(
+            '.ai-draft-selected:checked'
+        );
+    }
+
+    function setMessage(text, isError) {
+        message.textContent = text || '';
+        message.style.color = isError ? 'var(--danger)' : 'var(--success)';
+    }
+
+    function postJson(url, payload) {
+        var options = {
+            method: 'POST',
+            headers: {'X-CSRFToken': csrfToken}
+        };
+        if (payload !== undefined) {
+            options.headers['Content-Type'] = 'application/json';
+            options.body = JSON.stringify(payload);
+        }
+        return fetch(url, options).then(function(response) {
+            return response.json().then(function(data) {
+                if (!response.ok) throw new Error(data.error || 'Request failed.');
+                return data;
+            });
+        });
+    }
+
+    function setBusy(value) {
+        section.querySelectorAll('button').forEach(function(button) {
+            button.disabled = value;
+        });
+        if (!value) {
+            generateButton.disabled = indexStatus.dataset.indexed !== 'true';
+            updateSaveButton();
+            indexButton.disabled = indexStatus.dataset.available !== 'true';
+        }
+    }
+
+    function addLabel(parent, text, htmlFor) {
+        var label = document.createElement('label');
+        label.textContent = text;
+        if (htmlFor) label.htmlFor = htmlFor;
+        parent.appendChild(label);
+    }
+
+    function addField(parent, labelText, value, multiline, className) {
+        var wrapper = document.createElement('div');
+        wrapper.className = 'form-group';
+        var id = 'ai-field-' + fieldSequence++;
+        addLabel(wrapper, labelText, id);
+        var field = document.createElement(multiline ? 'textarea' : 'input');
+        field.id = id;
+        field.className = 'form-control ' + (className || '');
+        if (!multiline) field.type = 'text';
+        field.value = value || '';
+        wrapper.appendChild(field);
+        parent.appendChild(wrapper);
+        return field;
+    }
+
+    function renderDraft(draft) {
+        var card = document.createElement('article');
+        card.className = 'question-block ai-draft';
+        card.dataset.draftId = draft.id;
+
+        var heading = document.createElement('h4');
+        heading.textContent = 'AI question draft';
+        card.appendChild(heading);
+
+        var selectedLabel = document.createElement('label');
+        var selected = document.createElement('input');
+        selected.type = 'checkbox';
+        selected.className = 'ai-draft-selected';
+        selected.addEventListener('change', updateSaveButton);
+        selectedLabel.appendChild(selected);
+        selectedLabel.appendChild(document.createTextNode(' Select this question to save'));
+        card.appendChild(selectedLabel);
+
+        var question = addField(card, 'Question', draft.question, true, 'ai-question-text');
+        var options = [];
+        draft.options.forEach(function(option, index) {
+            options.push(addField(card, 'Option ' + (index + 1), option, false, 'ai-option'));
+        });
+
+        var correctLabel = document.createElement('label');
+        correctLabel.textContent = 'Correct answer';
+        var correct = document.createElement('select');
+        correct.className = 'form-control ai-correct-option';
+        draft.options.forEach(function(option, index) {
+            var item = document.createElement('option');
+            item.value = index;
+            item.textContent = 'Option ' + (index + 1) + ': ' + option;
+            correct.appendChild(item);
+            options[index].addEventListener('input', function() {
+                item.textContent = 'Option ' + (index + 1) + ': ' + options[index].value;
+            });
+        });
+        correct.value = draft.correct_option_index;
+        card.appendChild(correctLabel);
+        card.appendChild(correct);
+
+        var explanation = addField(card, 'Explanation', draft.explanation, true, 'ai-explanation');
+        var refs = document.createElement('p');
+        refs.textContent = 'Sources: ' + (draft.source_references || []).map(function(ref) {
+            return 'chunk ' + ref.chunk_index +
+                (ref.page_number === null ? '' : ', page ' + ref.page_number);
+        }).join('; ');
+        card.appendChild(refs);
+        var cardMessage = document.createElement('p');
+        cardMessage.className = 'ai-draft-message';
+        card.appendChild(cardMessage);
+
+        function draftPayload() {
+            return {
+                question: question.value,
+                options: options.map(function(option) { return option.value; }),
+                correct_option_index: Number(correct.value),
+                explanation: explanation.value
+            };
+        }
+
+        var actions = document.createElement('div');
+        actions.style.display = 'flex';
+        actions.style.gap = '8px';
+        actions.style.marginTop = '10px';
+        var update = document.createElement('button');
+        update.type = 'button';
+        update.className = 'btn btn-secondary btn-sm';
+        update.textContent = 'Save draft edits';
+        update.addEventListener('click', function() {
+            setBusy(true);
+            setMessage('Saving draft edits…', false);
+            postJson(
+                '{{ url_for("quiz_rag_draft_update", classroom_id=classroom_id, quiz_id=quiz.id, draft_id=0) }}'
+                    .replace('/0/update', '/' + card.dataset.draftId + '/update'),
+                draftPayload()
+            ).then(function() {
+                cardMessage.textContent = 'Draft edits saved.';
+                setMessage('Draft edits saved.', false);
+            }).catch(function(error) {
+                setMessage(error.message, true);
+            }).finally(function() { setBusy(false); });
+        });
+        var remove = document.createElement('button');
+        remove.type = 'button';
+        remove.className = 'btn btn-ghost btn-sm';
+        remove.textContent = 'Remove draft';
+        remove.addEventListener('click', function() {
+            setBusy(true);
+            setMessage('Removing draft…', false);
+            var url = '{{ url_for("quiz_rag_draft_delete", classroom_id=classroom_id, quiz_id=quiz.id, draft_id=0) }}'
+                .replace('/0/delete', '/' + card.dataset.draftId + '/delete');
+            postJson(url).then(function() {
+                card.remove();
+                setMessage('Draft removed.', false);
+            }).catch(function(error) {
+                setMessage(error.message, true);
+            }).finally(function() { setBusy(false); });
+        });
+        actions.appendChild(update);
+        actions.appendChild(remove);
+        card.appendChild(actions);
+        draftsContainer.appendChild(card);
+    }
+
+    function renderDrafts(drafts) {
+        drafts.forEach(renderDraft);
+        updateSaveButton();
+    }
+
+    function selectedDrafts() {
+        return Array.prototype.slice.call(
+            draftsContainer.querySelectorAll('.ai-draft-selected:checked')
+        ).map(function(selected) {
+            var card = selected.closest('.ai-draft');
+            return {
+                draft_id: Number(card.dataset.draftId),
+                question: card.querySelector('.ai-question-text').value,
+                options: Array.prototype.slice.call(
+                    card.querySelectorAll('.ai-option')
+                ).map(function(option) { return option.value; }),
+                correct_option_index: Number(
+                    card.querySelector('.ai-correct-option').value
+                ),
+                explanation: card.querySelector('.ai-explanation').value
+            };
+        });
+    }
+
+    indexButton.addEventListener('click', function() {
+        setBusy(true);
+        jobStatus.textContent = 'Indexing source document…';
+        setMessage('Indexing source document…', false);
+        postJson('{{ url_for("quiz_rag_index", classroom_id=classroom_id, quiz_id=quiz.id) }}', {})
+            .then(function(data) {
+                indexStatus.dataset.indexed = 'true';
+                indexStatus.dataset.available = 'true';
+                indexStatus.textContent = 'Indexed (' + data.indexed_chunk_count + ' chunks)';
+                indexButton.textContent = 'Re-index source document';
+                jobStatus.textContent = 'Source document is indexed.';
+                setMessage('Source document indexed successfully.', false);
+            }).catch(function(error) {
+                jobStatus.textContent = 'Indexing failed.';
+                setMessage(error.message, true);
+            }).finally(function() { setBusy(false); });
+    });
+
+    generateForm.addEventListener('submit', function(event) {
+        event.preventDefault();
+        setBusy(true);
+        setMessage('Generating and validating questions…', false);
+        postJson('{{ url_for("quiz_rag_generate", classroom_id=classroom_id, quiz_id=quiz.id) }}', {
+            topic: document.getElementById('ai-topic').value,
+            difficulty: document.getElementById('ai-difficulty').value,
+            question_count: Number(document.getElementById('ai-question-count').value)
+        }).then(function(data) {
+            renderDrafts(data.drafts);
+            setMessage(data.drafts.length + ' validated draft questions added.', false);
+        }).catch(function(error) {
+            setMessage(error.message, true);
+        }).finally(function() { setBusy(false); });
+    });
+
+    saveButton.addEventListener('click', function() {
+        var drafts = selectedDrafts();
+        var timeField = document.getElementById('ai-time-limit');
+        setBusy(true);
+        setMessage('Revalidating and saving selected questions…', false);
+        postJson(
+            '{{ url_for("quiz_rag_save_questions", classroom_id=classroom_id, quiz_id=quiz.id) }}',
+            {
+                selected_drafts: drafts,
+                time_limit_seconds: timeField && timeField.value
+                    ? Number(timeField.value)
+                    : null
+            }
+        ).then(function(data) {
+            drafts.forEach(function(draft) {
+                var card = draftsContainer.querySelector(
+                    '.ai-draft[data-draft-id="' + draft.draft_id + '"]'
+                );
+                if (card) card.remove();
+            });
+            setMessage(data.saved_count + ' reviewed questions saved.', false);
+            window.setTimeout(function() { window.location.reload(); }, 900);
+        }).catch(function(error) {
+            setMessage(error.message, true);
+        }).finally(function() { setBusy(false); });
+    });
+
+    indexStatus.dataset.indexed = '{{ "true" if rag_document and rag_document.is_indexed else "false" }}';
+    indexStatus.dataset.available = '{{ "true" if rag_document and rag_document.processing_status == "completed" else "false" }}';
+    renderDrafts(JSON.parse(document.getElementById('ai-drafts-data').textContent));
 })();
 </script>
 {% endblock %}

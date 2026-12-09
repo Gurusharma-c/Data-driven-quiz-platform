@@ -43,6 +43,8 @@ and `RAG_GENERATION_MODEL` (`gemini-2.5-flash` by default).
 Index and retrieval services use ChromaDB persisted under `RAG_STORAGE_DIR/chroma`.
 SQLite stores chunk metadata; extracted text remains in the private source file and ChromaDB.
 Indexing re-extracts text from that file, so keep chunk size and overlap unchanged between upload and indexing.
+Teacher indexing, generation, and review validation run synchronously with UI loading states.
+No background-job system or status endpoint is used; indexing locks coordinate threads only within one process.
 
 ## Usage
 1. Start the application

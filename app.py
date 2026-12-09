@@ -40,6 +40,9 @@ from config import (
     SESSION_COOKIE_SECURE,
 )
 from db import get_db, init_db
+import rag_generation_service
+import rag_retrieval_service
+import rag_validation_service
 from rag_ingestion_service import (
     DocumentIngestionError,
     process_document,
@@ -66,6 +69,7 @@ from analytics import (
 import logging
 
 logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
 
 app = Flask(__name__)
 app.config.update(
@@ -132,6 +136,127 @@ def get_current_user():
         cur.execute('SELECT id, username, email FROM users WHERE id = ?', (session['user_id'],))
         row = cur.fetchone()
         return dict(row) if row else None
+
+
+def _get_host_owned_quiz(classroom_id, quiz_id, user_id):
+    with get_db() as conn:
+        row = conn.execute(
+            '''
+            SELECT q.id, q.classroom_id, q.timing_mode
+            FROM quizzes AS q
+            JOIN classrooms AS c ON c.id = q.classroom_id
+            WHERE q.id = ? AND q.classroom_id = ? AND c.host_id = ?
+            ''',
+            (quiz_id, classroom_id, user_id),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def _read_rag_document_status(conn, quiz_id):
+    row = conn.execute(
+        '''
+        SELECT d.id, d.original_filename, d.file_type, d.processing_status,
+               d.error_message, d.chunk_count, d.created_at,
+               COUNT(c.id) AS stored_chunk_count,
+               COALESCE(SUM(
+                   CASE WHEN c.chroma_vector_id IS NOT NULL
+                             AND c.chroma_vector_id != ''
+                        THEN 1 ELSE 0 END
+               ), 0) AS indexed_chunk_count
+        FROM rag_documents AS d
+        LEFT JOIN rag_chunks AS c ON c.document_id = d.id
+        WHERE d.quiz_id = ?
+        GROUP BY d.id
+        ''',
+        (quiz_id,),
+    ).fetchone()
+    if not row:
+        return None
+    status = dict(row)
+    status['is_indexed'] = (
+        status['processing_status'] == 'completed'
+        and status['chunk_count'] > 0
+        and status['stored_chunk_count'] == status['chunk_count']
+        and status['indexed_chunk_count'] == status['chunk_count']
+    )
+    return status
+
+
+def _get_rag_document_status(quiz_id):
+    with get_db() as conn:
+        return _read_rag_document_status(conn, quiz_id)
+
+
+def _load_rag_question_drafts(quiz_id, user_id):
+    with get_db() as conn:
+        rows = conn.execute(
+            '''
+            SELECT id, topic, draft_json
+            FROM rag_question_drafts
+            WHERE quiz_id = ? AND created_by_user_id = ?
+            ORDER BY created_at, id
+            ''',
+            (quiz_id, user_id),
+        ).fetchall()
+    drafts = []
+    for row in rows:
+        try:
+            question = json.loads(row['draft_json'])
+        except (TypeError, json.JSONDecodeError):
+            logger.error('Stored AI draft JSON is invalid draft_id=%s', row['id'])
+            continue
+        if not isinstance(question, dict):
+            logger.error('Stored AI draft has invalid structure draft_id=%s', row['id'])
+            continue
+        question.update({'id': row['id'], 'topic': row['topic']})
+        drafts.append(question)
+    return drafts
+
+
+def _validate_ai_question(data, topic):
+    if not isinstance(topic, str) or not topic.strip():
+        raise ValueError('Draft topic is required.')
+    if not isinstance(data, dict):
+        raise ValueError('Draft question is invalid.')
+    question = data.get('question')
+    explanation = data.get('explanation')
+    options = data.get('options')
+    correct_index = data.get('correct_option_index')
+    if not isinstance(question, str) or not question.strip():
+        raise ValueError('Question text is required.')
+    if not isinstance(explanation, str) or not explanation.strip():
+        raise ValueError('Question explanation is required.')
+    if not isinstance(options, list) or len(options) != 4:
+        raise ValueError('Exactly four answer options are required.')
+    normalized_options = []
+    for option in options:
+        if not isinstance(option, str) or not option.strip():
+            raise ValueError('All four answer options are required.')
+        normalized_options.append(option.strip())
+    if len({option.casefold() for option in normalized_options}) != 4:
+        raise ValueError('Answer options must be distinct.')
+    if type(correct_index) is not int or not 0 <= correct_index < 4:
+        raise ValueError('Select exactly one valid correct answer.')
+    return {
+        'question': question.strip(),
+        'options': normalized_options,
+        'correct_option_index': correct_index,
+        'explanation': explanation.strip(),
+    }
+
+
+def _parse_optional_question_time_limit(value):
+    if value is None or value == '':
+        return None
+    if type(value) is int:
+        seconds = value
+    elif isinstance(value, str) and value.strip().isdigit():
+        seconds = int(value.strip())
+    else:
+        raise ValueError('Time limit must be a positive number of seconds.')
+    if seconds < 1:
+        raise ValueError('Time limit must be a positive number of seconds.')
+    return seconds
 
 
 def generate_classroom_code():
@@ -454,18 +579,8 @@ def quiz_edit(classroom_id, quiz_id):
             q['options'] = [dict(o) for o in cur.fetchall()]
             questions.append(q)
     if request.method == 'GET':
-        with get_db() as conn:
-            cur = conn.cursor()
-            cur.execute(
-                '''
-                SELECT id, original_filename, file_type, file_size_bytes,
-                       processing_status, error_message, chunk_count, created_at
-                FROM rag_documents WHERE quiz_id = ?
-                ''',
-                (quiz_id,),
-            )
-            rag_document = cur.fetchone()
-            rag_document = dict(rag_document) if rag_document else None
+        rag_document = _get_rag_document_status(quiz_id)
+        ai_drafts = _load_rag_question_drafts(quiz_id, user['id'])
         return render_template(
             'quiz_edit.html',
             classroom_id=classroom_id,
@@ -473,6 +588,7 @@ def quiz_edit(classroom_id, quiz_id):
             questions=questions,
             topic_suggestions=TOPIC_SUGGESTIONS,
             rag_document=rag_document,
+            ai_drafts=ai_drafts,
         )
     # POST: add question
     data = request.get_json() or request.form
@@ -587,6 +703,433 @@ def quiz_document_upload(classroom_id, quiz_id):
 
     flash('Source document processed successfully ({} chunks).'.format(chunk_count), 'success')
     return redirect(url_for('quiz_edit', classroom_id=classroom_id, quiz_id=quiz_id))
+
+
+@app.route(
+    '/classroom/<int:classroom_id>/quiz/<int:quiz_id>/rag/index',
+    methods=['POST'],
+)
+@login_required
+@host_required()
+def quiz_rag_index(classroom_id, quiz_id):
+    user = get_current_user()
+    if not _get_host_owned_quiz(classroom_id, quiz_id, user['id']):
+        return jsonify({'ok': False, 'error': 'Quiz not found.'}), 404
+    document = _get_rag_document_status(quiz_id)
+    if not document or document['processing_status'] != 'completed':
+        return jsonify({
+            'ok': False,
+            'error': 'A completed source document is required before indexing.',
+        }), 409
+    try:
+        indexed_count = rag_retrieval_service.index_document(quiz_id)
+    except rag_retrieval_service.RAGServiceError as exc:
+        logger.error('Quiz document indexing failed (%s)', type(exc).__name__)
+        return jsonify({
+            'ok': False,
+            'error': 'Source document indexing failed. Please try again.',
+        }), 502
+
+    refreshed = _get_rag_document_status(quiz_id)
+    if not refreshed or not refreshed['is_indexed']:
+        return jsonify({
+            'ok': False,
+            'error': 'Source document index is incomplete. Please try again.',
+        }), 502
+    return jsonify({
+        'ok': True,
+        'indexed_count': indexed_count,
+        'indexed_chunk_count': refreshed['indexed_chunk_count'],
+    })
+
+
+@app.route(
+    '/classroom/<int:classroom_id>/quiz/<int:quiz_id>/rag/generate',
+    methods=['POST'],
+)
+@login_required
+@host_required()
+def quiz_rag_generate(classroom_id, quiz_id):
+    user = get_current_user()
+    quiz = _get_host_owned_quiz(classroom_id, quiz_id, user['id'])
+    if not quiz:
+        return jsonify({'ok': False, 'error': 'Quiz not found.'}), 404
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'ok': False, 'error': 'Invalid generation request.'}), 400
+    topic = data.get('topic')
+    difficulty = data.get('difficulty')
+    question_count = data.get('question_count')
+    if (
+        not isinstance(topic, str) or not topic.strip()
+        or len(topic.strip()) > rag_generation_service.MAX_TOPIC_LENGTH
+        or not isinstance(difficulty, str)
+        or difficulty.strip().lower() not in rag_generation_service.DIFFICULTIES
+        or type(question_count) is not int
+        or not 1 <= question_count <= rag_generation_service.MAX_QUESTION_COUNT
+    ):
+        return jsonify({
+            'ok': False,
+            'error': 'Enter a topic, supported difficulty, and valid question count.',
+        }), 400
+
+    document = _get_rag_document_status(quiz_id)
+    if not document or document['processing_status'] != 'completed':
+        return jsonify({
+            'ok': False,
+            'error': 'A completed source document is required.',
+        }), 409
+    if not document['is_indexed']:
+        return jsonify({
+            'ok': False,
+            'error': 'Index the completed source document before generating questions.',
+        }), 409
+
+    topic = topic.strip()
+    try:
+        questions = rag_generation_service.generate_questions(
+            quiz_id,
+            topic,
+            difficulty.strip().lower(),
+            question_count,
+        )
+    except rag_generation_service.RAGGenerationError as exc:
+        logger.error('Quiz question generation failed (%s)', type(exc).__name__)
+        return jsonify({
+            'ok': False,
+            'error': 'AI generation or source validation failed. Please try again.',
+        }), 422
+    except ValueError as exc:
+        return jsonify({'ok': False, 'error': str(exc)}), 400
+    if not isinstance(questions, list) or len(questions) != question_count:
+        return jsonify({
+            'ok': False,
+            'error': 'Generated questions could not be validated. Please try again.',
+        }), 502
+
+    saved_drafts = []
+    try:
+        with get_db() as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            current_document = _read_rag_document_status(conn, quiz_id)
+            if (
+                not current_document
+                or current_document['id'] != document['id']
+                or not current_document['is_indexed']
+            ):
+                return jsonify({
+                    'ok': False,
+                    'error': 'Source document changed during generation. Please retry.',
+                }), 409
+            for question in questions:
+                reviewed = _validate_ai_question(question, topic)
+                reviewed['source_references'] = question['source_references']
+                cursor = conn.execute(
+                    '''
+                    INSERT INTO rag_question_drafts
+                        (quiz_id, created_by_user_id, topic, draft_json)
+                    VALUES (?, ?, ?, ?)
+                    ''',
+                    (
+                        quiz_id,
+                        user['id'],
+                        topic,
+                        json.dumps(reviewed, ensure_ascii=True),
+                    ),
+                )
+                saved_drafts.append({
+                    'id': cursor.lastrowid,
+                    'topic': topic,
+                    **reviewed,
+                })
+    except (sqlite3.Error, ValueError, KeyError, TypeError) as exc:
+        logger.error('Generated draft persistence failed (%s)', type(exc).__name__)
+        return jsonify({
+            'ok': False,
+            'error': 'Generated drafts could not be saved. Please try again.',
+        }), 500
+    return jsonify({'ok': True, 'drafts': saved_drafts})
+
+
+@app.route(
+    '/classroom/<int:classroom_id>/quiz/<int:quiz_id>/rag/drafts/<int:draft_id>/update',
+    methods=['POST'],
+)
+@login_required
+@host_required()
+def quiz_rag_draft_update(classroom_id, quiz_id, draft_id):
+    user = get_current_user()
+    if not _get_host_owned_quiz(classroom_id, quiz_id, user['id']):
+        return jsonify({'ok': False, 'error': 'Quiz not found.'}), 404
+    data = request.get_json(silent=True)
+    try:
+        with get_db() as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            row = conn.execute(
+                '''
+                SELECT topic, draft_json FROM rag_question_drafts
+                WHERE id = ? AND quiz_id = ? AND created_by_user_id = ?
+                ''',
+                (draft_id, quiz_id, user['id']),
+            ).fetchone()
+            if not row:
+                return jsonify({'ok': False, 'error': 'Draft not found.'}), 404
+            if (
+                not isinstance(data, dict)
+                or set(data) != {
+                    'question',
+                    'options',
+                    'correct_option_index',
+                    'explanation',
+                }
+            ):
+                return jsonify({'ok': False, 'error': 'Invalid draft data.'}), 400
+            reviewed = _validate_ai_question(data, row['topic'])
+            stored = json.loads(row['draft_json'])
+            stored.update(reviewed)
+            conn.execute(
+                '''
+                UPDATE rag_question_drafts
+                SET draft_json = ?, updated_at = CURRENT_TIMESTAMP
+                WHERE id = ? AND quiz_id = ? AND created_by_user_id = ?
+                ''',
+                (
+                    json.dumps(stored, ensure_ascii=True),
+                    draft_id,
+                    quiz_id,
+                    user['id'],
+                ),
+            )
+    except (ValueError, json.JSONDecodeError) as exc:
+        return jsonify({'ok': False, 'error': str(exc)}), 400
+    except sqlite3.Error as exc:
+        logger.error('AI draft update failed (%s)', type(exc).__name__)
+        return jsonify({'ok': False, 'error': 'Draft could not be updated.'}), 500
+    return jsonify({'ok': True})
+
+
+@app.route(
+    '/classroom/<int:classroom_id>/quiz/<int:quiz_id>/rag/drafts/<int:draft_id>/delete',
+    methods=['POST'],
+)
+@login_required
+@host_required()
+def quiz_rag_draft_delete(classroom_id, quiz_id, draft_id):
+    user = get_current_user()
+    if not _get_host_owned_quiz(classroom_id, quiz_id, user['id']):
+        return jsonify({'ok': False, 'error': 'Quiz not found.'}), 404
+    with get_db() as conn:
+        cursor = conn.execute(
+            '''
+            DELETE FROM rag_question_drafts
+            WHERE id = ? AND quiz_id = ? AND created_by_user_id = ?
+            ''',
+            (draft_id, quiz_id, user['id']),
+        )
+        if cursor.rowcount != 1:
+            return jsonify({'ok': False, 'error': 'Draft not found.'}), 404
+    return jsonify({'ok': True})
+
+
+@app.route(
+    '/classroom/<int:classroom_id>/quiz/<int:quiz_id>/rag/questions/save',
+    methods=['POST'],
+)
+@login_required
+@host_required()
+def quiz_rag_save_questions(classroom_id, quiz_id):
+    user = get_current_user()
+    quiz = _get_host_owned_quiz(classroom_id, quiz_id, user['id'])
+    if not quiz:
+        return jsonify({'ok': False, 'error': 'Quiz not found.'}), 404
+    source_document = _get_rag_document_status(quiz_id)
+    if not source_document or not source_document['is_indexed']:
+        return jsonify({
+            'ok': False,
+            'error': 'Index the source document before saving questions.',
+        }), 409
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not isinstance(data.get('selected_drafts'), list):
+        return jsonify({'ok': False, 'error': 'Select reviewed drafts to save.'}), 400
+    selected = data['selected_drafts']
+    if not selected:
+        return jsonify({'ok': False, 'error': 'Select reviewed drafts to save.'}), 400
+
+    try:
+        time_limit = _parse_optional_question_time_limit(
+            data.get('time_limit_seconds')
+        )
+        selected_ids = []
+        for item in selected:
+            if (
+                not isinstance(item, dict)
+                or set(item) != {
+                    'draft_id',
+                    'question',
+                    'options',
+                    'correct_option_index',
+                    'explanation',
+                }
+                or type(item['draft_id']) is not int
+            ):
+                raise ValueError('Selected draft data is invalid.')
+            selected_ids.append(item['draft_id'])
+        if len(set(selected_ids)) != len(selected_ids):
+            raise ValueError('A draft was selected more than once.')
+    except (TypeError, ValueError) as exc:
+        return jsonify({'ok': False, 'error': str(exc)}), 400
+
+    drafts_to_save = []
+    try:
+        with get_db() as conn:
+            for item in selected:
+                row = conn.execute(
+                    '''
+                    SELECT id, topic, draft_json
+                    FROM rag_question_drafts
+                    WHERE id = ? AND quiz_id = ? AND created_by_user_id = ?
+                    ''',
+                    (item['draft_id'], quiz_id, user['id']),
+                ).fetchone()
+                if not row:
+                    return jsonify({
+                        'ok': False,
+                        'error': 'One or more selected drafts are unavailable.',
+                    }), 404
+                stored = json.loads(row['draft_json'])
+                reviewed = _validate_ai_question(item, row['topic'])
+                reviewed['source_references'] = stored['source_references']
+                drafts_to_save.append({
+                    'id': row['id'],
+                    'topic': row['topic'],
+                    'stored_json': row['draft_json'],
+                    'question': reviewed,
+                })
+    except (ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
+        return jsonify({'ok': False, 'error': str(exc)}), 400
+    except sqlite3.Error as exc:
+        logger.error('Selected AI draft lookup failed (%s)', type(exc).__name__)
+        return jsonify({'ok': False, 'error': 'Drafts could not be loaded.'}), 500
+
+    chunks_by_index = {}
+    try:
+        topics = {draft['topic'] for draft in drafts_to_save}
+        top_k = min(
+            rag_retrieval_service.MAX_TOP_K,
+            max(1, len(drafts_to_save)),
+        )
+        for topic in topics:
+            chunks = rag_retrieval_service.retrieve_relevant_chunks(
+                quiz_id,
+                topic,
+                top_k,
+            )
+            for chunk in chunks:
+                chunks_by_index.setdefault(chunk['chunk_index'], chunk)
+        if not chunks_by_index:
+            return jsonify({
+                'ok': False,
+                'error': 'Source material is unavailable for validation.',
+            }), 422
+        validated = rag_validation_service.validate_questions(
+            [draft['question'] for draft in drafts_to_save],
+            list(chunks_by_index.values()),
+        )
+        if validated is not True:
+            return jsonify({
+                'ok': False,
+                'error': 'Edited questions did not pass source validation.',
+            }), 422
+    except (rag_retrieval_service.RAGServiceError,
+            rag_validation_service.RAGValidationError) as exc:
+        logger.error('Edited AI question validation failed (%s)', type(exc).__name__)
+        return jsonify({
+            'ok': False,
+            'error': 'Edited questions did not pass source validation.',
+        }), 422
+
+    question_ids = []
+    try:
+        with get_db() as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            current_document = _read_rag_document_status(conn, quiz_id)
+            if (
+                not current_document
+                or current_document['id'] != source_document['id']
+                or not current_document['is_indexed']
+            ):
+                return jsonify({
+                    'ok': False,
+                    'error': 'Index the source document before saving questions.',
+                }), 409
+            for draft in drafts_to_save:
+                current = conn.execute(
+                    '''
+                    SELECT topic, draft_json FROM rag_question_drafts
+                    WHERE id = ? AND quiz_id = ? AND created_by_user_id = ?
+                    ''',
+                    (draft['id'], quiz_id, user['id']),
+                ).fetchone()
+                if (
+                    not current
+                    or current['topic'] != draft['topic']
+                    or current['draft_json'] != draft['stored_json']
+                ):
+                    return jsonify({
+                        'ok': False,
+                        'error': 'A selected draft changed. Review it and try again.',
+                    }), 409
+            next_order = conn.execute(
+                'SELECT COALESCE(MAX(order_index), -1) + 1 FROM questions WHERE quiz_id = ?',
+                (quiz_id,),
+            ).fetchone()[0]
+            for offset, draft in enumerate(drafts_to_save):
+                question = draft['question']
+                cursor = conn.execute(
+                    '''
+                    INSERT INTO questions
+                        (quiz_id, question_text, topic, time_limit_seconds, order_index)
+                    VALUES (?, ?, ?, ?, ?)
+                    ''',
+                    (
+                        quiz_id,
+                        question['question'],
+                        draft['topic'],
+                        time_limit,
+                        next_order + offset,
+                    ),
+                )
+                question_id = cursor.lastrowid
+                question_ids.append(question_id)
+                for option_index, option in enumerate(question['options']):
+                    conn.execute(
+                        '''
+                        INSERT INTO options
+                            (question_id, option_text, is_correct, order_index)
+                        VALUES (?, ?, ?, ?)
+                        ''',
+                        (
+                            question_id,
+                            option,
+                            int(option_index == question['correct_option_index']),
+                            option_index,
+                        ),
+                    )
+                conn.execute(
+                    'DELETE FROM rag_question_drafts WHERE id = ?',
+                    (draft['id'],),
+                )
+    except sqlite3.Error as exc:
+        logger.error('Approved AI questions could not be saved (%s)', type(exc).__name__)
+        return jsonify({
+            'ok': False,
+            'error': 'Questions could not be saved. No partial changes were kept.',
+        }), 500
+    return jsonify({
+        'ok': True,
+        'saved_count': len(question_ids),
+        'question_ids': question_ids,
+    })
 
 
 @app.route('/classroom/<int:classroom_id>/quiz/<int:quiz_id>/question/<int:question_id>/delete', methods=['POST'])
