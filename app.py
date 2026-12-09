@@ -18,6 +18,7 @@ from flask import (
     jsonify,
 )
 from flask_wtf.csrf import CSRFProtect
+from werkzeug.exceptions import RequestEntityTooLarge
 from werkzeug.security import generate_password_hash, check_password_hash
 
 try:
@@ -29,12 +30,21 @@ except ImportError:
 from config import (
     FLASK_DEBUG,
     QUIZ_TIMER_GRACE_SECONDS,
+    RAG_CHUNK_OVERLAP,
+    RAG_CHUNK_SIZE,
+    RAG_MAX_UPLOAD_BYTES,
+    RAG_STORAGE_DIR,
     SECRET_KEY,
     SESSION_COOKIE_HTTPONLY,
     SESSION_COOKIE_SAMESITE,
     SESSION_COOKIE_SECURE,
 )
 from db import get_db, init_db
+from rag_ingestion_service import (
+    DocumentIngestionError,
+    process_document,
+    store_document,
+)
 from email_report_service import on_quiz_published, on_quiz_submitted, recover_pending_quiz_emails, send_test_email
 from analytics import (
     TOPIC_SUGGESTIONS,
@@ -63,9 +73,15 @@ app.config.update(
     SESSION_COOKIE_HTTPONLY=SESSION_COOKIE_HTTPONLY,
     SESSION_COOKIE_SAMESITE=SESSION_COOKIE_SAMESITE,
     SESSION_COOKIE_SECURE=SESSION_COOKIE_SECURE,
+    MAX_CONTENT_LENGTH=RAG_MAX_UPLOAD_BYTES + 64 * 1024,
 )
 csrf = CSRFProtect(app)
 app.jinja_env.globals['classification_css'] = classification_css
+
+
+@app.errorhandler(RequestEntityTooLarge)
+def request_entity_too_large(_error):
+    return 'Upload exceeds the configured request size limit.', 413
 
 
 # ---------------------------------------------------------------------------
@@ -438,12 +454,25 @@ def quiz_edit(classroom_id, quiz_id):
             q['options'] = [dict(o) for o in cur.fetchall()]
             questions.append(q)
     if request.method == 'GET':
+        with get_db() as conn:
+            cur = conn.cursor()
+            cur.execute(
+                '''
+                SELECT id, original_filename, file_type, file_size_bytes,
+                       processing_status, error_message, chunk_count, created_at
+                FROM rag_documents WHERE quiz_id = ?
+                ''',
+                (quiz_id,),
+            )
+            rag_document = cur.fetchone()
+            rag_document = dict(rag_document) if rag_document else None
         return render_template(
             'quiz_edit.html',
             classroom_id=classroom_id,
             quiz=quiz,
             questions=questions,
             topic_suggestions=TOPIC_SUGGESTIONS,
+            rag_document=rag_document,
         )
     # POST: add question
     data = request.get_json() or request.form
@@ -499,6 +528,64 @@ def quiz_edit(classroom_id, quiz_id):
     if request.is_json:
         return jsonify({'ok': True, 'question_id': question_id})
     flash('Question added.', 'success')
+    return redirect(url_for('quiz_edit', classroom_id=classroom_id, quiz_id=quiz_id))
+
+
+@app.route(
+    '/classroom/<int:classroom_id>/quiz/<int:quiz_id>/document',
+    methods=['POST'],
+)
+@login_required
+@host_required()
+def quiz_document_upload(classroom_id, quiz_id):
+    user = get_current_user()
+    with get_db() as conn:
+        cur = conn.cursor()
+        cur.execute(
+            'SELECT id FROM quizzes WHERE id = ? AND classroom_id = ?',
+            (quiz_id, classroom_id),
+        )
+        if not cur.fetchone():
+            flash('Quiz not found.', 'error')
+            return redirect(url_for('classroom_view', classroom_id=classroom_id))
+
+    upload = request.files.get('document')
+    if not upload or not upload.filename:
+        flash('Choose a PDF or TXT file.', 'error')
+        return redirect(url_for('quiz_edit', classroom_id=classroom_id, quiz_id=quiz_id))
+
+    filename = upload.filename.replace('\\', '/').rsplit('/', 1)[-1]
+    filename = ''.join(
+        char for char in filename
+        if ord(char) >= 32 and ord(char) != 127
+    ).strip()[:255]
+    if not filename:
+        flash('Choose a PDF or TXT file.', 'error')
+        return redirect(url_for('quiz_edit', classroom_id=classroom_id, quiz_id=quiz_id))
+
+    payload = upload.stream.read(RAG_MAX_UPLOAD_BYTES + 1)
+    try:
+        processed = process_document(
+            filename,
+            payload,
+            RAG_MAX_UPLOAD_BYTES,
+            RAG_CHUNK_SIZE,
+            RAG_CHUNK_OVERLAP,
+        )
+        _, chunk_count = store_document(
+            quiz_id,
+            user['id'],
+            filename,
+            processed,
+            payload,
+            RAG_STORAGE_DIR,
+            app.static_folder,
+        )
+    except DocumentIngestionError as exc:
+        flash(str(exc), 'error')
+        return redirect(url_for('quiz_edit', classroom_id=classroom_id, quiz_id=quiz_id))
+
+    flash('Source document processed successfully ({} chunks).'.format(chunk_count), 'success')
     return redirect(url_for('quiz_edit', classroom_id=classroom_id, quiz_id=quiz_id))
 
 

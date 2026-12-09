@@ -24,6 +24,17 @@ SESSION_COOKIE_SECURE = not FLASK_DEBUG
 QUIZ_TIMER_GRACE_SECONDS = int(os.environ.get('QUIZ_TIMER_GRACE_SECONDS', '5'))
 if not 0 <= QUIZ_TIMER_GRACE_SECONDS <= 30:
     raise RuntimeError('QUIZ_TIMER_GRACE_SECONDS must be between 0 and 30.')
+RAG_MAX_UPLOAD_BYTES = int(os.environ.get('RAG_MAX_UPLOAD_BYTES', str(10 * 1024 * 1024)))
+RAG_CHUNK_SIZE = int(os.environ.get('RAG_CHUNK_SIZE', '1000'))
+RAG_CHUNK_OVERLAP = int(os.environ.get('RAG_CHUNK_OVERLAP', '200'))
+RAG_STORAGE_DIR = os.path.abspath(os.path.join(
+    BASE_DIR,
+    os.environ.get('RAG_STORAGE_DIR', os.path.join('instance', 'rag_documents')),
+))
+if RAG_MAX_UPLOAD_BYTES < 1:
+    raise RuntimeError('RAG_MAX_UPLOAD_BYTES must be positive.')
+if RAG_CHUNK_SIZE < 1 or not 0 <= RAG_CHUNK_OVERLAP < RAG_CHUNK_SIZE:
+    raise RuntimeError('RAG_CHUNK_SIZE must be positive and overlap must be smaller than chunk size.')
 
 # SMTP email reporting (see .env.example)
 MAIL_ENABLED = os.environ.get('MAIL_ENABLED', 'False').lower() == 'true'

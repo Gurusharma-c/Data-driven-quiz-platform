@@ -50,6 +50,30 @@
     </div>
 </div>
 
+<div class="card" style="margin-bottom:20px;">
+    <h3>Source notes</h3>
+    {% if rag_document %}
+    <p style="color:var(--text-secondary);margin:8px 0 12px;">
+        {{ rag_document.original_filename }} · {{ rag_document.file_type|upper }} ·
+        {{ rag_document.chunk_count }} chunks · {{ rag_document.processing_status }}
+    </p>
+    {% else %}
+    <p style="color:var(--text-muted);margin:8px 0 12px;">No source document uploaded.</p>
+    {% endif %}
+    <form method="POST" enctype="multipart/form-data"
+          action="{{ url_for('quiz_document_upload', classroom_id=classroom_id, quiz_id=quiz.id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="form-group">
+            <label for="source-document">Upload PDF or UTF-8 TXT notes</label>
+            <input id="source-document" type="file" name="document" class="form-control"
+                   accept=".pdf,.txt" required>
+        </div>
+        <button type="submit" class="btn btn-secondary">
+            {% if rag_document %}Replace source document{% else %}Upload source document{% endif %}
+        </button>
+    </form>
+</div>
+
 <div class="card">
     <div class="add-question-section">
         <h3>Add a question</h3>

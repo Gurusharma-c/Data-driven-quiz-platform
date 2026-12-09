@@ -35,6 +35,11 @@ Refreshing a quiz resumes its active attempt and does not reset its timers. A co
 The host report still uses its separate 120-minute timer, can send earlier after all students submit,
 and retains its existing overall-expiry check from quiz publication time. It does not use student attempt start times.
 
+Quiz hosts can upload one PDF or UTF-8 TXT source document per quiz from the quiz editor.
+Uploads are stored outside `static/`; default maximum file size is 10 MiB.
+Configure `RAG_MAX_UPLOAD_BYTES`, `RAG_CHUNK_SIZE`, `RAG_CHUNK_OVERLAP`, and `RAG_STORAGE_DIR` in `.env`.
+Chunks store metadata only in SQLite. Extracted text is not persisted by this ingestion step.
+
 ## Usage
 1. Start the application
 2. Create or join a quiz
