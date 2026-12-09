@@ -62,6 +62,39 @@ def run_migrations(conn):
             )
         ''')
 
+    cur.execute('''
+        CREATE TABLE IF NOT EXISTS rag_documents (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            quiz_id INTEGER NOT NULL UNIQUE,
+            uploaded_by_user_id INTEGER NOT NULL,
+            original_filename TEXT NOT NULL,
+            stored_path TEXT NOT NULL,
+            file_type TEXT NOT NULL CHECK(file_type IN ('pdf', 'txt')),
+            file_size_bytes INTEGER NOT NULL CHECK(file_size_bytes >= 0),
+            checksum_sha256 TEXT NOT NULL CHECK(length(checksum_sha256) = 64),
+            processing_status TEXT NOT NULL DEFAULT 'pending'
+                CHECK(processing_status IN ('pending', 'processing', 'completed', 'failed')),
+            error_message TEXT,
+            chunk_count INTEGER NOT NULL DEFAULT 0 CHECK(chunk_count >= 0),
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (quiz_id) REFERENCES quizzes(id) ON DELETE CASCADE,
+            FOREIGN KEY (uploaded_by_user_id) REFERENCES users(id)
+        )
+    ''')
+    cur.execute('''
+        CREATE TABLE IF NOT EXISTS rag_chunks (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            document_id INTEGER NOT NULL,
+            chunk_index INTEGER NOT NULL CHECK(chunk_index >= 0),
+            source_page_number INTEGER CHECK(source_page_number IS NULL OR source_page_number > 0),
+            chroma_vector_id TEXT UNIQUE,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE (document_id, chunk_index),
+            FOREIGN KEY (document_id) REFERENCES rag_documents(id) ON DELETE CASCADE
+        )
+    ''')
+
     if not _column_exists(cur, 'questions', 'topic'):
         cur.execute("ALTER TABLE questions ADD COLUMN topic TEXT NOT NULL DEFAULT 'General'")
 
@@ -152,6 +185,9 @@ def run_migrations(conn):
 
     cur.execute('CREATE INDEX IF NOT EXISTS idx_quiz_email_deliveries_status ON quiz_email_deliveries(status)')
     cur.execute('CREATE INDEX IF NOT EXISTS idx_quiz_email_deliveries_quiz ON quiz_email_deliveries(quiz_id)')
+    cur.execute('CREATE INDEX IF NOT EXISTS idx_rag_documents_uploaded_by ON rag_documents(uploaded_by_user_id)')
+    cur.execute('CREATE INDEX IF NOT EXISTS idx_rag_documents_status_created ON rag_documents(processing_status, created_at)')
+    cur.execute('CREATE INDEX IF NOT EXISTS idx_rag_chunks_document_page ON rag_chunks(document_id, source_page_number)')
 
 def init_db():
     """Create all tables if they do not exist."""
