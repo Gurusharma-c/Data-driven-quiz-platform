@@ -4,6 +4,7 @@ __pycache__/
 venv/
 quiz_classroom.db
 chroma_data/
+instance/rag_documents/
 **pycache**/
 desktop.ini.pytest_cache/
 .pytest_tmp/

@@ -27,6 +27,10 @@ if not 0 <= QUIZ_TIMER_GRACE_SECONDS <= 30:
 RAG_MAX_UPLOAD_BYTES = int(os.environ.get('RAG_MAX_UPLOAD_BYTES', str(10 * 1024 * 1024)))
 RAG_CHUNK_SIZE = int(os.environ.get('RAG_CHUNK_SIZE', '1000'))
 RAG_CHUNK_OVERLAP = int(os.environ.get('RAG_CHUNK_OVERLAP', '200'))
+GEMINI_API_KEY = os.environ.get('GEMINI_API_KEY', '').strip()
+RAG_EMBEDDING_MODEL = os.environ.get(
+    'RAG_EMBEDDING_MODEL', 'gemini-embedding-001'
+).strip()
 RAG_STORAGE_DIR = os.path.abspath(os.path.join(
     BASE_DIR,
     os.environ.get('RAG_STORAGE_DIR', os.path.join('instance', 'rag_documents')),
@@ -35,6 +39,8 @@ if RAG_MAX_UPLOAD_BYTES < 1:
     raise RuntimeError('RAG_MAX_UPLOAD_BYTES must be positive.')
 if RAG_CHUNK_SIZE < 1 or not 0 <= RAG_CHUNK_OVERLAP < RAG_CHUNK_SIZE:
     raise RuntimeError('RAG_CHUNK_SIZE must be positive and overlap must be smaller than chunk size.')
+if not RAG_EMBEDDING_MODEL:
+    raise RuntimeError('RAG_EMBEDDING_MODEL must not be empty.')
 
 # SMTP email reporting (see .env.example)
 MAIL_ENABLED = os.environ.get('MAIL_ENABLED', 'False').lower() == 'true'

@@ -2,6 +2,8 @@
 
 Flask==3.0.0
 Werkzeug==3.0.1
-python-dotenv==1.0.0
+python-dotenv==1.2.4
 Flask-WTF==1.2.1
 pypdf==5.1.0
+google-genai==3.8.0
+chromadb==1.5.9
