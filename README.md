@@ -38,7 +38,8 @@ and retains its existing overall-expiry check from quiz publication time. It doe
 Quiz hosts can upload one PDF or UTF-8 TXT source document per quiz from the quiz editor.
 Uploads are stored outside `static/`; default maximum file size is 10 MiB.
 Configure `RAG_MAX_UPLOAD_BYTES`, `RAG_CHUNK_SIZE`, `RAG_CHUNK_OVERLAP`, and `RAG_STORAGE_DIR` in `.env`.
-Set `GEMINI_API_KEY` and optionally `RAG_EMBEDDING_MODEL` (`gemini-embedding-001` by default).
+Set `GEMINI_API_KEY`, optionally `RAG_EMBEDDING_MODEL` (`gemini-embedding-001` by default),
+and `RAG_GENERATION_MODEL` (`gemini-2.5-flash` by default).
 Index and retrieval services use ChromaDB persisted under `RAG_STORAGE_DIR/chroma`.
 SQLite stores chunk metadata; extracted text remains in the private source file and ChromaDB.
 Indexing re-extracts text from that file, so keep chunk size and overlap unchanged between upload and indexing.
