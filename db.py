@@ -41,6 +41,27 @@ def run_migrations(conn):
     """Apply incremental schema migrations for existing databases."""
     cur = conn.cursor()
 
+    if _table_exists(cur, 'quiz_attempts') and not _column_exists(cur, 'quiz_attempts', 'is_late'):
+        cur.execute('ALTER TABLE quiz_attempts ADD COLUMN is_late INTEGER NOT NULL DEFAULT 0')
+
+    if _table_exists(cur, 'quiz_attempts'):
+        cur.execute('''
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_quiz_attempts_one_active
+            ON quiz_attempts(user_id, quiz_id)
+            WHERE submitted_at IS NULL
+        ''')
+        cur.execute('''
+            CREATE TABLE IF NOT EXISTS quiz_attempt_question_state (
+                attempt_id INTEGER NOT NULL,
+                question_id INTEGER NOT NULL,
+                started_at TIMESTAMP NOT NULL,
+                selected_option_id INTEGER,
+                answered_at TIMESTAMP,
+                PRIMARY KEY (attempt_id, question_id),
+                FOREIGN KEY (attempt_id) REFERENCES quiz_attempts(id) ON DELETE CASCADE
+            )
+        ''')
+
     if not _column_exists(cur, 'questions', 'topic'):
         cur.execute("ALTER TABLE questions ADD COLUMN topic TEXT NOT NULL DEFAULT 'General'")
 

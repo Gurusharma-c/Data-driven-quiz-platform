@@ -9,26 +9,21 @@ BASE_DIR = os.path.abspath(os.path.dirname(__file__))
 # SQLite database path (persistent file for data storage)
 DATABASE = os.path.join(BASE_DIR, 'quiz_classroom.db')
 
-# Secret key for session encryption (change in production)
-SECRET_KEY = os.environ.get('SECRET_KEY', 'dev-secret-key-change-in-production')
-
-# config.py - Application configuration
-# Suitable for college project and local development
-
-import os
-
-# Base directory of the application
-BASE_DIR = os.path.abspath(os.path.dirname(__file__))
-
-# SQLite database path (persistent file for data storage)
-DATABASE = os.path.join(BASE_DIR, 'quiz_classroom.db')
-
-# Secret key for session encryption (change in production)
-SECRET_KEY = os.environ.get('SECRET_KEY', 'dev-secret-key-change-in-production')
+# Secret key must be supplied by the deployment environment.
+SECRET_KEY = os.environ.get('SECRET_KEY')
+if not SECRET_KEY or len(SECRET_KEY) < 32:
+    raise RuntimeError('SECRET_KEY must be set to at least 32 characters.')
 
 # Session configuration
 SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SAMESITE = 'Lax'
+FLASK_DEBUG = os.environ.get('FLASK_DEBUG', 'false').strip().lower() in {
+    '1', 'true', 'yes', 'on',
+}
+SESSION_COOKIE_SECURE = not FLASK_DEBUG
+QUIZ_TIMER_GRACE_SECONDS = int(os.environ.get('QUIZ_TIMER_GRACE_SECONDS', '5'))
+if not 0 <= QUIZ_TIMER_GRACE_SECONDS <= 30:
+    raise RuntimeError('QUIZ_TIMER_GRACE_SECONDS must be between 0 and 30.')
 
 # SMTP email reporting (see .env.example)
 MAIL_ENABLED = os.environ.get('MAIL_ENABLED', 'False').lower() == 'true'

@@ -9,6 +9,7 @@
     <h1>Create account</h1>
     <p class="auth-sub">Join and start learning today.</p>
     <form method="post" action="{{ url_for('signup') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <div class="form-group">
             <label for="username">Username</label>
             <input type="text" id="username" name="username" class="form-control" required

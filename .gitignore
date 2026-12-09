@@ -1,3 +1,9 @@
 .env
 __pycache__/
 *.pyc
+venv/
+quiz_classroom.db
+chroma_data/
+**pycache**/
+desktop.ini.pytest_cache/
+.pytest_tmp/

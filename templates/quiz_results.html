@@ -10,6 +10,11 @@
         Submitted {{ attempt.submitted_at or 'Just now' }}
         {% if attempt.time_taken_seconds %} · {{ attempt.time_taken_seconds }}s taken{% endif %}
     </p>
+    {% if attempt.is_late %}
+    <p role="alert" style="color:var(--danger);margin-top:8px;">
+        Late submission. This attempt received zero points.
+    </p>
+    {% endif %}
     <div style="margin-top:12px;">
         {% set pct = ((attempt.score / attempt.total_questions) * 100)|round(0)|int if attempt.total_questions else 0 %}
         {% if pct >= 80 %}

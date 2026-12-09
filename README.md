@@ -18,8 +18,22 @@ Installation :
 
 ```bash
 pip install -r requirements.txt
-python app.py
+```
 
+Set `SECRET_KEY` to a random value of at least 32 characters before starting the application.
+Set `FLASK_DEBUG=true` only for local development. Debug mode disables secure-only session cookies.
+Set `QUIZ_TIMER_GRACE_SECONDS` from 0 to 30 to configure timing grace; default is 5 seconds.
+
+```bash
+python app.py
+```
+
+Quiz attempts start on the server when a student opens a quiz. Overall limits use that timestamp.
+Overall submissions after the configured limit plus grace are recorded with zero score and flagged late.
+Per-question answers are saved with server timestamps and rejected after their question limit plus grace.
+Refreshing a quiz resumes its active attempt and does not reset its timers. A completed attempt cannot be submitted twice.
+The host report still uses its separate 120-minute timer, can send earlier after all students submit,
+and retains its existing overall-expiry check from quiz publication time. It does not use student attempt start times.
 
 ## Usage
 1. Start the application

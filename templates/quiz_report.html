@@ -69,6 +69,7 @@
 
 <p style="margin-top:24px;display:flex;gap:10px;flex-wrap:wrap;">
     <form method="POST" action="{{ url_for('quiz_report_generate', classroom_id=classroom.id, quiz_id=quiz.id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <button type="submit" class="btn btn-secondary">Regenerate report</button>
     </form>
     <a href="{{ url_for('quiz_attendance_view', classroom_id=classroom.id, quiz_id=quiz.id) }}" class="btn btn-secondary">Attendance</a>

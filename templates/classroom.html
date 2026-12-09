@@ -12,6 +12,7 @@
     <a href="{{ url_for('quiz_new', classroom_id=classroom.id) }}" class="btn btn-primary">Create new quiz</a>
     <a href="{{ url_for('host_analytics', classroom_id=classroom.id) }}" class="btn btn-secondary">Analytics dashboard</a>
     <form method="POST" action="{{ url_for('test_email', classroom_id=classroom.id) }}" style="display:inline;" title="Send a test email to verify your SMTP setup">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <button type="submit" class="btn btn-ghost">📧 Test Email</button>
     </form>
 </p>
@@ -123,6 +124,7 @@
                             <form method="POST"
                                   action="{{ url_for('quiz_grant_attempt', classroom_id=classroom.id, quiz_id=q.id, student_id=m.id) }}"
                                   onsubmit="return confirm('Grant one extra attempt to {{ m.username }} for {{ q.title }}?');">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                 <button type="submit" class="btn btn-primary btn-sm"
                                         style="font-size:11px;padding:3px 10px;">
                                     + Grant Attempt

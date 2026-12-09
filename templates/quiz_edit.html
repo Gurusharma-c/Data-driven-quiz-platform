@@ -54,6 +54,7 @@
     <div class="add-question-section">
         <h3>Add a question</h3>
         <form id="add-question-form" style="margin-top:16px;">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <div class="form-group">
                 <label>Topic</label>
                 <input type="text" name="topic" class="form-control" list="topic-suggestions" required placeholder="e.g. Python Basics" value="General">
@@ -88,6 +89,7 @@
 <div style="margin-top:24px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
     {% if questions %}
     <form method="POST" action="{{ url_for('quiz_publish', classroom_id=classroom_id, quiz_id=quiz.id) }}" style="display:inline;">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         {% if quiz.is_published %}
         <button type="submit" class="btn btn-success" onclick="return confirm('Push updated questions to students now?');">📤 Update Live Quiz</button>
         {% else %}
@@ -124,7 +126,11 @@
         };
         fetch(actionUrl, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+            headers: {
+                'Content-Type': 'application/json',
+                'X-Requested-With': 'XMLHttpRequest',
+                'X-CSRFToken': document.querySelector('meta[name="csrf-token"]').content
+            },
             body: JSON.stringify(payload)
         })
         .then(function(r) { return r.json().then(function(j) { return r.ok ? j : Promise.reject(j); }); })
@@ -141,7 +147,10 @@
             if (!confirm('Delete this question?')) return;
             fetch(actionUrl + '/question/' + qid + '/delete', {
                 method: 'POST',
-                headers: { 'X-Requested-With': 'XMLHttpRequest' }
+                headers: {
+                    'X-Requested-With': 'XMLHttpRequest',
+                    'X-CSRFToken': document.querySelector('meta[name="csrf-token"]').content
+                }
             })
             .then(function(r) { return r.json(); })
             .then(function(j) {

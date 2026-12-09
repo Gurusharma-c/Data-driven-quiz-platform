@@ -17,6 +17,7 @@ from flask import (
     flash,
     jsonify,
 )
+from flask_wtf.csrf import CSRFProtect
 from werkzeug.security import generate_password_hash, check_password_hash
 
 try:
@@ -25,7 +26,14 @@ try:
 except ImportError:
     pass
 
-from config import SECRET_KEY
+from config import (
+    FLASK_DEBUG,
+    QUIZ_TIMER_GRACE_SECONDS,
+    SECRET_KEY,
+    SESSION_COOKIE_HTTPONLY,
+    SESSION_COOKIE_SAMESITE,
+    SESSION_COOKIE_SECURE,
+)
 from db import get_db, init_db
 from email_report_service import on_quiz_published, on_quiz_submitted, recover_pending_quiz_emails, send_test_email
 from analytics import (
@@ -50,7 +58,13 @@ import logging
 logging.basicConfig(level=logging.INFO)
 
 app = Flask(__name__)
-app.secret_key = SECRET_KEY
+app.config.update(
+    SECRET_KEY=SECRET_KEY,
+    SESSION_COOKIE_HTTPONLY=SESSION_COOKIE_HTTPONLY,
+    SESSION_COOKIE_SAMESITE=SESSION_COOKIE_SAMESITE,
+    SESSION_COOKIE_SECURE=SESSION_COOKIE_SECURE,
+)
+csrf = CSRFProtect(app)
 app.jinja_env.globals['classification_css'] = classification_css
 
 
@@ -114,6 +128,15 @@ def generate_classroom_code():
             if cur.fetchone() is None:
                 return code
         return ''.join(random.choices(string.ascii_uppercase + string.digits, k=8))
+
+
+def _elapsed_seconds(cur, started_at):
+    cur.execute(
+        "SELECT (julianday('now') - julianday(?)) * 86400 AS elapsed_seconds",
+        (started_at,),
+    )
+    row = cur.fetchone()
+    return max(0.0, float(row['elapsed_seconds'] or 0))
 
 
 # ---------------------------------------------------------------------------
@@ -666,14 +689,6 @@ def quiz_start(classroom_id, quiz_id):
         if not quiz['is_published']:
             flash('This quiz has not been published yet.', 'info')
             return redirect(url_for('classroom_view', classroom_id=classroom_id))
-        attempt_status = get_attempt_status(cur, quiz_id, user['id'])
-        if not attempt_status['can_attempt']:
-            flash('You have used all allowed attempts for this quiz.', 'info')
-            if attempt_status['latest_attempt_id']:
-                return redirect(url_for('attempt_results', attempt_id=attempt_status['latest_attempt_id']))
-            return redirect(url_for('classroom_view', classroom_id=classroom_id))
-        record_quiz_start(cur, quiz_id, user['id'])
-        quiz = dict(quiz)
         cur.execute(
             'SELECT id, question_text, topic, time_limit_seconds, order_index FROM questions WHERE quiz_id = ? ORDER BY order_index, id',
             (quiz_id,)
@@ -687,23 +702,241 @@ def quiz_start(classroom_id, quiz_id):
             )
             q['options'] = [dict(o) for o in cur.fetchall()]
             questions.append(q)
+        if not questions:
+            flash('This quiz has no questions yet.', 'error')
+            return redirect(url_for('classroom_view', classroom_id=classroom_id))
+
+        cur.execute(
+            '''
+            SELECT id, started_at FROM quiz_attempts
+            WHERE quiz_id = ? AND user_id = ? AND submitted_at IS NULL
+            ORDER BY id DESC LIMIT 1
+            ''',
+            (quiz_id, user['id']),
+        )
+        attempt = cur.fetchone()
+        if not attempt:
+            attempt_status = get_attempt_status(cur, quiz_id, user['id'])
+            if not attempt_status['can_attempt']:
+                flash('You have used all allowed attempts for this quiz.', 'info')
+                if attempt_status['latest_attempt_id']:
+                    return redirect(url_for('attempt_results', attempt_id=attempt_status['latest_attempt_id']))
+                return redirect(url_for('classroom_view', classroom_id=classroom_id))
+            cur.execute(
+                '''
+                INSERT OR IGNORE INTO quiz_attempts (user_id, quiz_id, started_at, total_questions)
+                VALUES (?, ?, strftime('%Y-%m-%d %H:%M:%f', 'now'), ?)
+                ''',
+                (user['id'], quiz_id, len(questions)),
+            )
+            cur.execute(
+                '''
+                SELECT id, started_at FROM quiz_attempts
+                WHERE quiz_id = ? AND user_id = ? AND submitted_at IS NULL
+                ORDER BY id DESC LIMIT 1
+                ''',
+                (quiz_id, user['id']),
+            )
+            attempt = cur.fetchone()
+        record_quiz_start(cur, quiz_id, user['id'])
+        for question in questions:
+            cur.execute(
+                '''
+                SELECT selected_option_id FROM quiz_attempt_question_state
+                WHERE attempt_id = ? AND question_id = ?
+                ''',
+                (attempt['id'], question['id']),
+            )
+            question_state = cur.fetchone()
+            question['selected_option_id'] = (
+                question_state['selected_option_id'] if question_state else None
+            )
+        if quiz['timing_mode'] == 'per_question':
+            cur.execute(
+                '''
+                INSERT OR IGNORE INTO quiz_attempt_question_state
+                    (attempt_id, question_id, started_at)
+                VALUES (?, ?, strftime('%Y-%m-%d %H:%M:%f', 'now'))
+                ''',
+                (attempt['id'], questions[0]['id']),
+            )
+        quiz = dict(quiz)
+        overall_remaining_seconds = None
+        if quiz['timing_mode'] == 'overall' and quiz['overall_time_seconds']:
+            elapsed = _elapsed_seconds(cur, attempt['started_at'])
+            overall_remaining_seconds = max(0, quiz['overall_time_seconds'] - elapsed)
     if not questions:
         flash('This quiz has no questions yet.', 'error')
         return redirect(url_for('classroom_view', classroom_id=classroom_id))
-    return render_template('quiz_take.html', classroom_id=classroom_id, quiz=quiz, questions=questions, user=user)
+    return render_template(
+        'quiz_take.html',
+        classroom_id=classroom_id,
+        quiz=quiz,
+        questions=questions,
+        user=user,
+        attempt_id=attempt['id'],
+        overall_remaining_seconds=overall_remaining_seconds,
+    )
+
+
+@app.route(
+    '/classroom/<int:classroom_id>/quiz/<int:quiz_id>/attempt/<int:attempt_id>/question/<int:question_id>/start',
+    methods=['POST'],
+)
+@login_required
+def quiz_question_start(classroom_id, quiz_id, attempt_id, question_id):
+    user_id = session.get('user_id')
+    with get_db() as conn:
+        cur = conn.cursor()
+        cur.execute('SELECT host_id FROM classrooms WHERE id = ?', (classroom_id,))
+        room = cur.fetchone()
+        if not room or room['host_id'] == user_id:
+            return jsonify({'ok': False, 'error': 'Not allowed'}), 403
+        cur.execute(
+            'SELECT 1 FROM classroom_members WHERE classroom_id = ? AND user_id = ?',
+            (classroom_id, user_id),
+        )
+        if not cur.fetchone():
+            return jsonify({'ok': False, 'error': 'Not a classroom member'}), 403
+        cur.execute(
+            '''
+            SELECT timing_mode, is_published FROM quizzes
+            WHERE id = ? AND classroom_id = ?
+            ''',
+            (quiz_id, classroom_id),
+        )
+        quiz = cur.fetchone()
+        if not quiz or not quiz['is_published']:
+            return jsonify({'ok': False, 'error': 'Quiz not found or not published'}), 404
+        if quiz['timing_mode'] != 'per_question':
+            return jsonify({'ok': False, 'error': 'Per-question timing is not enabled'}), 400
+        cur.execute(
+            '''
+            SELECT id FROM quiz_attempts
+            WHERE id = ? AND quiz_id = ? AND user_id = ? AND submitted_at IS NULL
+            ''',
+            (attempt_id, quiz_id, user_id),
+        )
+        if not cur.fetchone():
+            return jsonify({'ok': False, 'error': 'Active attempt not found'}), 404
+        cur.execute(
+            'SELECT time_limit_seconds FROM questions WHERE id = ? AND quiz_id = ?',
+            (question_id, quiz_id),
+        )
+        question = cur.fetchone()
+        if not question:
+            return jsonify({'ok': False, 'error': 'Question not found'}), 404
+        cur.execute(
+            '''
+            INSERT OR IGNORE INTO quiz_attempt_question_state
+                (attempt_id, question_id, started_at)
+            VALUES (?, ?, strftime('%Y-%m-%d %H:%M:%f', 'now'))
+            ''',
+            (attempt_id, question_id),
+        )
+        cur.execute(
+            '''
+            SELECT started_at FROM quiz_attempt_question_state
+            WHERE attempt_id = ? AND question_id = ?
+            ''',
+            (attempt_id, question_id),
+        )
+        question_state = cur.fetchone()
+        limit = question['time_limit_seconds']
+        elapsed = _elapsed_seconds(cur, question_state['started_at'])
+        remaining = max(0, limit - elapsed) if limit else None
+    return jsonify({'ok': True, 'remaining_seconds': remaining})
+
+
+@app.route(
+    '/classroom/<int:classroom_id>/quiz/<int:quiz_id>/attempt/<int:attempt_id>/question/<int:question_id>/answer',
+    methods=['POST'],
+)
+@login_required
+def quiz_question_answer(classroom_id, quiz_id, attempt_id, question_id):
+    data = request.get_json(silent=True) or {}
+    option_id = data.get('option_id')
+    user_id = session.get('user_id')
+    with get_db() as conn:
+        cur = conn.cursor()
+        cur.execute('SELECT host_id FROM classrooms WHERE id = ?', (classroom_id,))
+        room = cur.fetchone()
+        if not room or room['host_id'] == user_id:
+            return jsonify({'ok': False, 'error': 'Not allowed'}), 403
+        cur.execute(
+            'SELECT 1 FROM classroom_members WHERE classroom_id = ? AND user_id = ?',
+            (classroom_id, user_id),
+        )
+        if not cur.fetchone():
+            return jsonify({'ok': False, 'error': 'Not a classroom member'}), 403
+        cur.execute(
+            '''
+            SELECT q.timing_mode, q.is_published, question.time_limit_seconds
+            FROM quizzes q
+            JOIN questions question ON question.quiz_id = q.id
+            WHERE q.id = ? AND q.classroom_id = ? AND question.id = ?
+            ''',
+            (quiz_id, classroom_id, question_id),
+        )
+        question = cur.fetchone()
+        if not question or not question['is_published'] or question['timing_mode'] != 'per_question':
+            return jsonify({'ok': False, 'error': 'Question not found or timing is disabled'}), 404
+        cur.execute(
+            '''
+            SELECT started_at FROM quiz_attempt_question_state
+            WHERE attempt_id = ? AND question_id = ?
+            ''',
+            (attempt_id, question_id),
+        )
+        question_state = cur.fetchone()
+        if not question_state:
+            return jsonify({'ok': False, 'error': 'Question has not been started'}), 409
+        cur.execute(
+            '''
+            SELECT id FROM quiz_attempts
+            WHERE id = ? AND quiz_id = ? AND user_id = ? AND submitted_at IS NULL
+            ''',
+            (attempt_id, quiz_id, user_id),
+        )
+        if not cur.fetchone():
+            return jsonify({'ok': False, 'error': 'Active attempt not found'}), 404
+        cur.execute(
+            'SELECT 1 FROM options WHERE id = ? AND question_id = ?',
+            (option_id, question_id),
+        )
+        if not cur.fetchone():
+            return jsonify({'ok': False, 'error': 'Option not found'}), 400
+        limit = question['time_limit_seconds']
+        if limit and _elapsed_seconds(cur, question_state['started_at']) > (
+            limit + QUIZ_TIMER_GRACE_SECONDS
+        ):
+            return jsonify({'ok': False, 'error': 'Question time limit exceeded'}), 409
+        cur.execute(
+            '''
+            UPDATE quiz_attempt_question_state
+            SET selected_option_id = ?, answered_at = strftime('%Y-%m-%d %H:%M:%f', 'now')
+            WHERE attempt_id = ? AND question_id = ?
+            ''',
+            (option_id, attempt_id, question_id),
+        )
+    return jsonify({'ok': True})
 
 
 @app.route('/classroom/<int:classroom_id>/quiz/<int:quiz_id>/submit', methods=['POST'])
 @login_required
 def quiz_submit(classroom_id, quiz_id):
-    """Submit quiz attempt. Expects JSON: { answers: { question_id: option_id } }."""
+    """Submit answers; timing and elapsed time come from server-recorded timestamps."""
     user_id = session.get('user_id')
-    if not user_id:
-        return jsonify({'ok': False, 'error': 'Unauthorized'}), 401
-    data = request.get_json()
+    data = request.get_json(silent=True) or {}
     answers = data.get('answers') if data else {}
     if not isinstance(answers, dict):
         answers = {}
+    requested_attempt_id = data.get('attempt_id')
+    try:
+        requested_attempt_id = int(requested_attempt_id) if requested_attempt_id is not None else None
+    except (TypeError, ValueError):
+        return jsonify({'ok': False, 'error': 'Invalid attempt ID'}), 400
+    late_submission = False
     with get_db() as conn:
         cur = conn.cursor()
         cur.execute('SELECT host_id FROM classrooms WHERE id = ?', (classroom_id,))
@@ -727,14 +960,60 @@ def quiz_submit(classroom_id, quiz_id):
             return jsonify({'ok': False, 'error': 'Quiz not found'}), 404
         if not quiz['is_published']:
             return jsonify({'ok': False, 'error': 'Quiz is not published'}), 403
-        attempt_status = get_attempt_status(cur, quiz_id, user_id)
-        if not attempt_status['can_attempt']:
-            return jsonify({'ok': False, 'error': 'No attempts remaining for this quiz'}), 403
+        if requested_attempt_id is not None:
+            cur.execute(
+                '''
+                SELECT id, started_at, submitted_at, score, total_questions
+                FROM quiz_attempts
+                WHERE id = ? AND quiz_id = ? AND user_id = ?
+                ''',
+                (requested_attempt_id, quiz_id, user_id),
+            )
+        else:
+            cur.execute(
+                '''
+                SELECT id, started_at, submitted_at, score, total_questions
+                FROM quiz_attempts
+                WHERE quiz_id = ? AND user_id = ? AND submitted_at IS NULL
+                ORDER BY id DESC LIMIT 1
+                ''',
+                (quiz_id, user_id),
+            )
+        attempt = cur.fetchone()
+        if not attempt:
+            return jsonify({'ok': False, 'error': 'Start the quiz before submitting'}), 409
+        if attempt['submitted_at']:
+            return jsonify({
+                'ok': True,
+                'attempt_id': attempt['id'],
+                'score': attempt['score'],
+                'total': attempt['total_questions'],
+                'replayed': True,
+            })
         cur.execute('SELECT id FROM questions WHERE quiz_id = ?', (quiz_id,))
         question_ids = [r[0] for r in cur.fetchall()]
         total = len(question_ids)
+        elapsed_seconds = _elapsed_seconds(cur, attempt['started_at'])
+        time_taken = round(elapsed_seconds)
+        if (
+            quiz['timing_mode'] == 'overall'
+            and quiz['overall_time_seconds']
+            and elapsed_seconds > quiz['overall_time_seconds'] + QUIZ_TIMER_GRACE_SECONDS
+        ):
+            late_submission = True
+            answers = {}
+        elif quiz['timing_mode'] == 'per_question':
+            cur.execute(
+                '''
+                SELECT question_id, selected_option_id
+                FROM quiz_attempt_question_state
+                WHERE attempt_id = ? AND selected_option_id IS NOT NULL
+                ''',
+                (attempt['id'],),
+            )
+            answers = {str(row['question_id']): row['selected_option_id'] for row in cur.fetchall()}
         score = 0
-        for qid in question_ids:
+        for qid in question_ids if not late_submission else []:
             selected_id = answers.get(str(qid)) or answers.get(qid)
             if not selected_id:
                 continue
@@ -742,18 +1021,43 @@ def quiz_submit(classroom_id, quiz_id):
             row = cur.fetchone()
             if row and row[0]:
                 score += 1
-        time_taken = data.get('time_taken_seconds')
-        cur.execute('''
-            INSERT INTO quiz_attempts (user_id, quiz_id, submitted_at, score, total_questions, time_taken_seconds, answers_json)
-            VALUES (?, ?, CURRENT_TIMESTAMP, ?, ?, ?, ?)
-        ''', (user_id, quiz_id, score, total, time_taken, json.dumps(answers)))
-        attempt_id = cur.lastrowid
+        cur.execute(
+            '''
+            UPDATE quiz_attempts
+            SET submitted_at = strftime('%Y-%m-%d %H:%M:%f', 'now'),
+                score = ?, total_questions = ?, time_taken_seconds = ?,
+                answers_json = ?, is_late = ?
+            WHERE id = ? AND submitted_at IS NULL
+            ''',
+            (score, total, time_taken, json.dumps(answers), int(late_submission), attempt['id']),
+        )
+        if cur.rowcount != 1:
+            cur.execute(
+                'SELECT score, total_questions FROM quiz_attempts WHERE id = ?',
+                (attempt['id'],),
+            )
+            saved_attempt = cur.fetchone()
+            return jsonify({
+                'ok': True,
+                'attempt_id': attempt['id'],
+                'score': saved_attempt['score'],
+                'total': saved_attempt['total_questions'],
+                'replayed': True,
+            })
+        attempt_id = attempt['id']
         record_quiz_submit(cur, quiz_id, user_id, attempt_id)
         try:
             generate_or_update_quiz_report(cur, quiz_id, classroom_id, room['host_id'])
         except Exception:
             pass
     on_quiz_submitted(app, quiz_id, classroom_id)
+    if late_submission:
+        return jsonify({
+            'ok': False,
+            'late': True,
+            'attempt_id': attempt_id,
+            'error': 'Overall quiz time limit exceeded; attempt recorded with zero score.',
+        }), 409
     return jsonify({'ok': True, 'attempt_id': attempt_id, 'score': score, 'total': total})
 
 
@@ -769,8 +1073,10 @@ def attempt_results(attempt_id):
     with get_db() as conn:
         cur = conn.cursor()
         cur.execute('''
-            SELECT a.id, a.user_id, a.quiz_id, a.score, a.total_questions, a.submitted_at, a.time_taken_seconds, a.answers_json
-            FROM quiz_attempts a WHERE a.id = ?
+            SELECT a.id, a.user_id, a.quiz_id, a.score, a.total_questions, a.submitted_at,
+                   a.time_taken_seconds, a.answers_json, a.is_late
+            FROM quiz_attempts a
+            WHERE a.id = ? AND a.submitted_at IS NOT NULL
         ''', (attempt_id,))
         attempt = cur.fetchone()
         if not attempt or attempt['user_id'] != user['id']:
@@ -821,7 +1127,7 @@ def history():
             FROM quiz_attempts a
             JOIN quizzes q ON q.id = a.quiz_id
             JOIN classrooms c ON c.id = q.classroom_id
-            WHERE a.user_id = ?
+            WHERE a.user_id = ? AND a.submitted_at IS NOT NULL
             ORDER BY a.submitted_at DESC
         ''', (user['id'],))
         attempts = [dict(r) for r in cur.fetchall()]
@@ -936,4 +1242,4 @@ def quiz_report_generate(classroom_id, quiz_id):
 if __name__ == '__main__':
     init_db()
     recover_pending_quiz_emails(app)
-    app.run(debug=True, port=5000)
+    app.run(debug=FLASK_DEBUG, port=5000)

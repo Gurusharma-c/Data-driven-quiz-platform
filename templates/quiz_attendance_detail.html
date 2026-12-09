@@ -82,6 +82,7 @@
                               action="{{ url_for('quiz_grant_attempt', classroom_id=classroom.id, quiz_id=quiz.id, student_id=s.user_id) }}"
                               style="display:inline;"
                               onsubmit="return confirm('Grant one extra attempt to {{ s.username }}?');">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                             <button type="submit" class="btn btn-primary btn-sm">+ Grant</button>
                         </form>
                     </td>
@@ -99,6 +100,7 @@
     <a href="{{ url_for('quiz_edit', classroom_id=classroom.id, quiz_id=quiz.id) }}" class="btn btn-secondary">✏ Edit Quiz</a>
     <a href="{{ url_for('quiz_report_view', classroom_id=classroom.id, quiz_id=quiz.id) }}" class="btn btn-primary">View Report →</a>
     <form method="POST" action="{{ url_for('quiz_report_generate', classroom_id=classroom.id, quiz_id=quiz.id) }}" style="display:inline;">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <button type="submit" class="btn btn-ghost">Regenerate Report</button>
     </form>
     <a href="{{ url_for('classroom_view', classroom_id=classroom.id) }}" class="btn btn-ghost">← Back to classroom</a>

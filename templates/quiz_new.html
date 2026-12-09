@@ -8,6 +8,7 @@
 </div>
 
 <form method="post" action="{{ url_for('quiz_new', classroom_id=classroom_id) }}" class="card quiz-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <div class="form-group">
         <label for="title">Quiz title</label>
         <input type="text" id="title" name="title" class="form-control" required placeholder="e.g. Week 1 – Introduction">
