@@ -1,0 +1,660 @@
+DATA-DRIVEN QUIZ PLATFORM Complete Project Documentation
+================================
+
+Live application: https://data-driven-quiz-platform.onrender.com
+
+GitHub repository:
+https://github.com/Gurusharma-c/Data-driven-quiz-platform
+
+Deployment branch: rag-feature
+
+Purpose of this document
+
+This document explains the Data-Driven Quiz Platform from the beginning.
+It is written for a reader who has never seen the project before. It
+describes the problem, users, features, technologies, application flow,
+AI/RAG workflow, database and file storage, testing, deployment, and
+current limitations.
+
+IMPORTANT ACCURACY NOTE
+
+The project history available for this document confirms the technology
+choices, major features, deployment configuration, and successful
+deployment. However, it does not contain a dependable final aggregate
+count of all automated test executions or the exact number of tests
+passed. Therefore, this document does not invent a test count. The exact
+test total should be taken from the final pytest output or CI/test
+report if one is available.
+
+1. PROJECT OVERVIEW
+
+The Data-Driven Quiz Platform is a web-based quiz and classroom
+management application built with Python and Flask. It allows users to
+create or join classrooms, conduct quizzes, attempt questions under time
+limits, review answers, and view performance information.
+
+The project was extended with an AI-powered question-generation feature
+based on Retrieval-Augmented Generation (RAG). This allows a teacher or
+content creator to upload learning material, such as PDF or TXT
+documents, and use the content as the source for generating quiz
+questions.
+
+In simple terms: - A user can create a classroom and share its join
+code. - Other users can join that classroom. - Quizzes can be created
+and made available within a classroom. - Participants can attempt
+quizzes with timers. - Answers and quiz history can be reviewed. - The
+application can use uploaded study material to generate questions with
+Gemini AI, supported by document retrieval through ChromaDB.
+
+The application is intended as a portfolio and demonstration project. It
+is deployed on Render’s free web-service tier.
+
+2. THE PROBLEM IT SOLVES
+
+Traditional quiz workflows often require teachers or organizers to
+prepare questions manually, distribute them separately, track
+submissions, calculate results, and review performance.
+
+This platform brings several of those tasks into one web application: -
+Classroom organization. - Quiz creation and participation. - Timed quiz
+attempts. - Saving and reviewing results. - Basic performance
+analytics. - AI-assisted quiz-question generation from uploaded learning
+resources.
+
+The RAG feature is intended to make generated questions more relevant to
+the supplied material instead of relying only on a general-purpose AI
+prompt.
+
+3. MAIN USERS AND ROLES
+
+The application follows a classroom-style workflow.
+
+A classroom creator/host can: - Create a classroom. - Share a classroom
+join code. - Create and manage quizzes associated with the classroom. -
+View classroom participation information. - Use the document-based AI
+question-generation workflow where available.
+
+A participant/student can: - Join a classroom using its join code. -
+View available quizzes. - Attempt a quiz. - Submit answers. - Review
+quiz history and answer correctness where the application provides it.
+
+The application uses a single-role classroom approach rather than
+requiring a separate teacher account type and student account type for
+every workflow.
+
+4. FEATURES
+
+4.1 User accounts and authentication - The application includes
+account-related workflows. - Login and registration are part of the
+application experience. - A forgot-password workflow is included in the
+project. - Password reset links rely on the configured public
+application URL and email configuration. - The application uses a Flask
+secret key supplied through environment configuration.
+
+4.2 Classroom management - A user can create a classroom. - A classroom
+has a join code. - Other users can join using that code. - A classroom
+can contain multiple quizzes. - The host can see classroom
+participation/attendance information.
+
+4.3 Quiz management - Quizzes can be created and managed within a
+classroom. - Quiz questions and answer choices are presented to
+participants. - The quiz workflow supports question ordering and timed
+attempts. - The project includes quiz editing functionality.
+
+4.4 Timers and attempt handling - The application supports an overall
+quiz timer and per-question timing options. - Quiz attempts support
+autosaving. - Expired quiz timing is handled by the application. -
+Question order can be randomized. - These features help make quiz
+attempts more structured and reduce the chance of losing progress.
+
+4.5 Results, history, and review - Users can access quiz history. - The
+review experience can show questions and whether answers were correct or
+incorrect. - The application includes performance/analytics
+functionality. - Classroom hosts can view participation information. -
+The project includes topic-level performance insight categories such as
+Strong and Average in its host reporting feature.
+
+4.6 Email reporting - The project includes SMTP-based email
+functionality. - The intended host report includes information such as
+top performer, lowest scores, and topic-level performance insights. -
+The project was configured with a MAIL_ENABLED setting so email can be
+disabled through environment configuration. - For the Render Free
+deployment, MAIL_ENABLED is set to False because Render Free blocks the
+common SMTP ports used by services such as Gmail SMTP. - Therefore,
+email delivery should not be represented as an active feature of the
+current hosted demo unless a supported email delivery service is
+configured and tested.
+
+4.7 AI-assisted question generation - The project integrates Google’s
+Gemini API through the google-genai Python package. - The AI feature can
+generate quiz questions from supplied learning content. - The configured
+default generation model is gemini-2.5-flash. - The feature is designed
+to use retrieved document content as grounding context.
+
+4.8 Document upload and ingestion - The RAG workflow supports PDF and
+TXT learning documents. - pypdf is used for PDF text extraction. -
+Extracted text is processed into chunks before embedding and indexing. -
+The configured default chunk size is 1000 characters, subject to the
+application’s implementation and configuration. - Upload limits and
+chunking settings are configurable through environment variables.
+
+4.9 Retrieval-Augmented Generation (RAG) RAG means Retrieval-Augmented
+Generation.
+
+A normal AI generation request asks a model to produce an answer from
+its learned knowledge and the prompt. A RAG workflow first retrieves
+relevant information from a supplied knowledge source and then gives
+that information to the model as context.
+
+The project’s intended RAG sequence is:
+
+Step 1: Upload A user uploads a PDF or TXT learning document.
+
+Step 2: Extract The application extracts readable text. pypdf is used
+for PDF extraction.
+
+Step 3: Split into chunks Long text is divided into smaller sections.
+Chunking makes retrieval more focused and helps fit relevant content
+into model requests.
+
+Step 4: Create embeddings The text chunks are converted into numerical
+vector representations using Google’s embedding model. The configured
+default embedding model is gemini-embedding-001.
+
+Step 5: Store vectors The vectors and associated document information
+are stored in ChromaDB, a vector database used for similarity search.
+
+Step 6: Retrieve relevant context When questions are requested, the
+application searches the vector store for content relevant to the
+generation task.
+
+Step 7: Generate questions The retrieved content is supplied to Gemini
+as grounding context. Gemini generates quiz questions based on the
+retrieved material.
+
+Step 8: Grounding/quality checks The project includes grounding-check
+logic intended to help verify that generated questions are supported by
+the source material. These checks are a quality safeguard, not a
+guarantee that every AI-generated question is perfectly correct.
+
+In one sentence: The RAG feature searches the uploaded study material
+first and then asks Gemini to generate questions using the retrieved
+content.
+
+5. TECHNOLOGY STACK
+
+Backend: - Python: Main programming language. - Flask: Python web
+framework used to build application routes and server-side
+functionality. - Werkzeug: Flask’s underlying WSGI utilities and related
+web functionality. - Gunicorn: Production WSGI HTTP server used to run
+the Flask application on Render.
+
+Frontend: - HTML: Page structure. - CSS: Styling and layout. -
+JavaScript: Browser-side interactions and dynamic behavior. - Jinja
+templates: Server-rendered HTML templates used by Flask.
+
+Database and storage: - SQLite: Relational database used for application
+records. - ChromaDB: Vector database used by the RAG document-retrieval
+feature. - Local filesystem: Used for uploaded documents and persistent
+local RAG-related storage during local development.
+
+AI and document processing: - Google Gemini through google-genai: AI
+model integration for question generation and embeddings. -
+gemini-2.5-flash: Configured default RAG generation model. -
+gemini-embedding-001: Configured default embedding model. - pypdf: PDF
+text extraction. - ChromaDB: Vector storage and similarity retrieval.
+
+Configuration and deployment: - python-dotenv: Loads environment
+variables from a local .env file during development. - Render: Cloud
+hosting platform used for the live web service. - Git: Version
+control. - GitHub: Remote repository and source-code hosting. - pytest:
+Python testing framework used by the project’s tests. -
+requirements.txt: Python dependency list installed during deployment.
+
+6. HIGH-LEVEL ARCHITECTURE
+
+A simplified view of the application:
+
+User’s browser | | HTTP requests and form submissions v Flask
+application (Python) | |—- Authentication and account workflows | |—-
+Classroom and quiz workflows | |—- Quiz attempts, timers, and results |
+|—- Analytics and reporting | |—- RAG document upload and question
+generation | |—- PDF/TXT text extraction | |—- Text chunking | |—-
+Gemini embeddings | |—- ChromaDB vector storage and retrieval | |—-
+Gemini question generation | |—- SQLite relational database | |—- Local
+uploaded-file and RAG storage
+
+This is a conceptual architecture diagram. It describes the major
+components and their responsibilities rather than every individual route
+or function.
+
+7. DATABASE AND DATA STORAGE
+
+SQLite: - Stores the application’s relational data. - It is used for
+records associated with the quiz/classroom application. - It is
+lightweight and does not require a separate database server. - The local
+database file used during development is quiz_classroom.db.
+
+ChromaDB: - Stores vector representations and related information for
+document retrieval. - It supports similarity search over uploaded
+learning material. - The local RAG storage directory is configured by
+RAG_STORAGE_DIR. - The default directory is instance/rag_documents.
+
+Uploaded files: - PDF and TXT files are processed by the RAG ingestion
+workflow. - The application uses extracted content for chunking,
+embedding, retrieval, and generation.
+
+Important distinction: SQLite stores application records. ChromaDB
+stores/searches document vectors for the RAG feature. They serve
+different purposes.
+
+8. CONFIGURATION AND ENVIRONMENT VARIABLES
+
+Sensitive values are configured through environment variables rather
+than being hard-coded into the source code.
+
+Important settings include:
+
+SECRET_KEY - Flask application secret. - Must be a sufficiently long
+secret value. - Must remain private.
+
+FLASK_DEBUG - Controls Flask debug mode. - Should be False in
+production.
+
+GEMINI_API_KEY - API credential used to access Gemini. - Must remain
+private and should never be committed to GitHub.
+
+RAG_GENERATION_MODEL - Model used for RAG question generation. - Default
+documented value: gemini-2.5-flash.
+
+RAG_EMBEDDING_MODEL - Model used to create embeddings. - Default
+documented value: gemini-embedding-001.
+
+RAG_STORAGE_DIR - Directory used for RAG document/vector storage. -
+Default documented value: instance/rag_documents.
+
+MAIL_ENABLED - Controls whether email functionality is enabled. - Set to
+False for the current Render Free deployment.
+
+PUBLIC_BASE_URL - Public HTTPS URL of the deployed application. - Used
+when generating public-facing links such as password reset links. -
+Current deployment URL: https://data-driven-quiz-platform.onrender.com
+
+Other mail and RAG settings may be present in the project’s
+configuration and environment example file. Actual secret values must
+not be included in documentation or committed to source control.
+
+9. TESTING
+
+The project includes automated tests written with pytest. Test files
+include RAG-related workflow and schema tests, among other project
+tests.
+
+Known test-related areas from the development work include: - RAG
+database/schema behavior. - Teacher-side RAG workflow. - Application
+changes associated with the RAG feature.
+
+A test file name seen during development: - tests/test_rag_schema.py -
+tests/test_rag_teacher_workflow.py
+
+A test command commonly used for the complete pytest suite is:
+
+    python -m pytest
+
+A more detailed test output can be requested with:
+
+    python -m pytest -v
+
+IMPORTANT: Exact final test count The available project history does not
+preserve the final aggregate pytest summary. It would be inaccurate to
+claim a specific number of tests passed, failed, or were executed. To
+document the exact count, run the test command in the project’s
+development environment and record the final pytest summary, for
+example: 25 passed in 3.42s
+
+The example above is only an illustration of pytest output format. It is
+NOT the recorded result for this project.
+
+Also distinguish: - A test case is an individual automated check. - A
+test run is one execution of the test suite or a selected test
+command. - A passing test count is not the same as the number of times
+tests were run.
+
+10. GITHUB AND VERSION CONTROL
+
+The source code is maintained in Git and hosted on GitHub.
+
+Repository: https://github.com/Gurusharma-c/Data-driven-quiz-platform
+
+Deployment branch: rag-feature
+
+Deployment-related commits include: - 26b74f5 - Add Gunicorn for
+production deployment - 6dc62df - Add WSGI entry point for Render
+deployment
+
+The project uses a .gitignore strategy to avoid committing local secrets
+and generated/local data. The local .env file, SQLite database, and
+local ChromaDB data should not be committed.
+
+An .env.example file provides placeholder configuration guidance. It
+should contain placeholders only, never real API keys, passwords, or
+secret values.
+
+11. DEPLOYMENT ON RENDER
+
+The application is deployed as a Render Web Service.
+
+Live URL: https://data-driven-quiz-platform.onrender.com
+
+Repository: Gurusharma-c/Data-driven-quiz-platform
+
+Branch: rag-feature
+
+Build command: pip install -r requirements.txt
+
+Start command: gunicorn wsgi:app –bind 0.0.0.0:$PORT
+
+WSGI entry point: The project includes wsgi.py, which imports the Flask
+app and initializes the database:
+
+    from app import app
+    from db import init_db
+
+    init_db()
+
+This allows the production server to import the Flask application and
+initialize the database schema.
+
+Gunicorn: Gunicorn is the production WSGI server. It runs the Flask
+application and binds to the port supplied by Render through the PORT
+environment variable.
+
+Render environment configuration: - SECRET_KEY is configured as a
+private environment variable. - GEMINI_API_KEY is configured
+privately. - FLASK_DEBUG is False. - MAIL_ENABLED is False for the free
+deployment. - PUBLIC_BASE_URL is the public HTTPS deployment URL.
+
+12. CURRENT DEPLOYMENT LIMITATIONS
+
+The current service uses Render’s Free tier. It is appropriate for a
+portfolio demonstration, but it has important limitations.
+
+12.1 Ephemeral filesystem The Render Free service does not provide a
+persistent disk by default. Files written to the instance filesystem can
+be lost when the service restarts, is replaced, or is redeployed.
+
+This affects: - SQLite data stored on the instance. - ChromaDB data
+stored on the instance. - Uploaded documents stored locally.
+
+Therefore, classroom records, quiz records, uploaded documents, and
+vector data on the hosted instance should not be treated as permanently
+stored. Demo data may need to be recreated after a restart or
+redeployment.
+
+12.2 Free service spin-down A free web service may spin down after a
+period without traffic. The first request after inactivity can take
+longer while the service starts again.
+
+12.3 Email MAIL_ENABLED is False in the current hosted configuration.
+Render Free blocks common SMTP ports, so the Gmail SMTP configuration
+used for local development is not expected to work from this deployment.
+
+12.4 Resource limits The free service has limited CPU and memory. AI
+calls, PDF processing, and ChromaDB operations can be
+resource-intensive. Large documents or heavy simultaneous usage may not
+perform reliably on a small free instance.
+
+12.5 API usage Gemini functionality depends on a valid API key,
+available model access, quota, and network connectivity. API usage may
+be subject to provider limits and pricing policies.
+
+13. LOCAL DEVELOPMENT VS HOSTED DEMO
+
+Local development: - Runs from the developer’s computer. - Uses the
+local Python virtual environment. - Can use the local SQLite database. -
+Can use local ChromaDB storage. - Can use local environment variables
+from .env. - Email may be tested locally when valid SMTP settings are
+configured.
+
+Hosted Render demo: - Runs on Render. - Uses environment variables
+configured in the Render dashboard. - Uses Gunicorn to serve the Flask
+application. - Has MAIL_ENABLED=False in the current configuration. -
+Uses instance-local SQLite and ChromaDB storage, which is not guaranteed
+to persist on the Free tier.
+
+Do not assume that local database records, uploaded files, or local
+ChromaDB vectors are automatically included in the GitHub repository or
+copied to Render.
+
+14. HOW TO EXPLAIN THE PROJECT IN AN INTERVIEW
+
+Short explanation:
+
+“I developed a Data-Driven Quiz Platform using Python Flask, SQLite,
+HTML, CSS, and JavaScript. It supports classroom creation and joining,
+quiz management, timed attempts, answer review, and performance
+insights. I extended it with a Retrieval-Augmented Generation feature
+that lets users upload PDF or TXT learning material. The application
+extracts and chunks the text, creates embeddings using Google’s Gemini
+embedding model, stores vectors in ChromaDB, retrieves relevant content,
+and uses Gemini to generate grounded quiz questions. I deployed the
+application on Render using Gunicorn and a WSGI entry point.”
+
+How to explain RAG simply:
+
+“Suppose a teacher uploads a chapter as a PDF. The system extracts the
+text, splits it into smaller chunks, converts those chunks into
+embeddings, and stores them in ChromaDB. When the teacher asks for quiz
+questions, the system retrieves relevant chunks and sends them to Gemini
+as context. Gemini then generates questions based on the uploaded
+chapter. This is Retrieval-Augmented Generation.”
+
+Why use ChromaDB?
+
+“ChromaDB stores vector embeddings and supports similarity search. It
+helps retrieve document sections that are semantically relevant to a
+query, even when the wording is not an exact keyword match.”
+
+Why use SQLite?
+
+“SQLite is lightweight, easy to integrate with Flask, and suitable for a
+small demonstration application. It avoids the need to operate a
+separate database server.”
+
+Why use Flask?
+
+“Flask is a lightweight Python web framework. It provides routing and
+request handling and integrates naturally with Python libraries used for
+database operations, document processing, and AI APIs.”
+
+Why use Gunicorn?
+
+“Flask’s development server is intended for development. Gunicorn is
+used as the production WSGI server to run the Flask application on
+Render.”
+
+15. PROJECT STRUCTURE AND IMPORTANT FILES
+
+The following important files and directories were part of the
+deployment and development work:
+
+app.py - Main Flask application. - Contains the Flask app object and
+application routes/features.
+
+db.py - Database initialization and related database functionality. -
+The WSGI startup imports init_db from this module.
+
+wsgi.py - Production WSGI entry point. - Imports the Flask app and
+initializes the database.
+
+config.py - Reads and validates application configuration and
+environment variables.
+
+requirements.txt - Python packages required to install and run the
+application. - Includes Gunicorn for production deployment.
+
+.env - Local environment configuration. - Must remain private and must
+not be committed to Git.
+
+.env.example - Safe template showing configuration variable names and
+placeholder values.
+
+instance/rag_documents/ - Default local RAG storage directory. - Used
+for document/vector storage configuration.
+
+tests/ - Automated test suite. - Includes RAG schema and teacher
+workflow tests.
+
+templates/ - HTML/Jinja templates rendered by Flask.
+
+The list above highlights known important files and directories. It is
+not intended to be a complete listing of every file in the repository.
+
+16. SECURITY AND RESPONSIBLE CONFIGURATION
+
+-   Keep GEMINI_API_KEY private.
+-   Keep SECRET_KEY private.
+-   Do not commit .env to GitHub.
+-   Do not commit local database files or private uploaded learning
+    material.
+-   Use FLASK_DEBUG=False in production.
+-   Use HTTPS for the deployed public URL.
+-   Use placeholder values only in .env.example.
+-   Do not include real passwords, API keys, or SMTP app passwords in
+    project documentation.
+-   Keep email disabled on the current Render Free deployment unless a
+    suitable supported email delivery setup is added.
+
+17. CURRENT PROJECT STATUS
+
+Confirmed: - Flask application source is hosted on GitHub. - Deployment
+branch is rag-feature. - Gunicorn is included in the deployment
+requirements. - A WSGI entry point named wsgi.py is present. - Render
+build command and start command were configured. - The application was
+reported as live at: https://data-driven-quiz-platform.onrender.com -
+PUBLIC_BASE_URL was the final deployment environment setting the user
+was instructed to add.
+
+The fact that the application is live confirms that the service became
+available. It does not, by itself, prove that every feature has been
+manually tested end-to-end on the hosted instance.
+
+Recommended final verification: - Open the live homepage. - Test
+registration and login. - Test classroom creation. - Test joining a
+classroom with a join code. - Test quiz creation and editing. - Test a
+timed quiz attempt and answer review. - Upload a small PDF or TXT
+file. - Generate a small set of RAG questions. - Check Render logs if
+any hosted feature fails. - Confirm that no secret values are exposed in
+GitHub.
+
+18. FUTURE IMPROVEMENTS
+
+Possible improvements, if the project is expanded beyond a free
+portfolio demo: - Move relational data from SQLite to a managed
+PostgreSQL database. - Use durable object storage for uploaded
+documents. - Use a persistent or managed vector database for ChromaDB
+data. - Configure a supported transactional email provider. - Add
+monitoring and structured application logging. - Add more automated
+integration and end-to-end tests. - Track test results in a CI
+workflow. - Add usage limits and safeguards around AI generation. - Add
+stronger evaluation of generated question quality and source
+grounding. - Add role/permission refinements if the classroom workflow
+grows. - Add backups and data-retention policies.
+
+These are potential future improvements, not claims that they are
+already implemented.
+
+19. GLOSSARY FOR BEGINNERS
+
+API: A way for one software application to communicate with another.
+This project calls the Gemini API to access AI models.
+
+Backend: The server-side part of an application. It handles requests,
+application logic, database operations, and AI integration.
+
+Frontend: The part users see and interact with in their browser. This
+project uses HTML, CSS, and JavaScript.
+
+Flask: A Python web framework used to create web applications and HTTP
+routes.
+
+SQLite: A lightweight relational database stored in a file.
+
+Vector: A list of numbers representing information in a mathematical
+form. Embedding models create vectors from text.
+
+Embedding: A numerical representation of text that captures aspects of
+its meaning.
+
+Vector database: A database designed to store and search vectors.
+ChromaDB is used here.
+
+Similarity search: A method of finding stored vectors that are
+mathematically close to a query vector. It can identify related content
+even when exact words differ.
+
+RAG: Retrieval-Augmented Generation. A process that retrieves relevant
+external information and provides it to an AI model before generation.
+
+Gemini: Google’s family of AI models. This project uses Gemini through
+the google-genai package.
+
+Chunking: Splitting a long document into smaller pieces so that relevant
+sections can be stored and retrieved.
+
+PDF extraction: Converting text contained in PDF pages into text that
+the application can process.
+
+Gunicorn: A production WSGI server used to run Python web applications.
+
+WSGI: A standard interface between Python web applications and
+compatible web servers.
+
+Environment variable: A configuration value supplied outside the source
+code. It is commonly used for secrets and deployment settings.
+
+Render: A cloud platform used to host the live Flask application.
+
+Git: A version-control system that records changes to source code.
+
+GitHub: A platform for hosting Git repositories and collaborating on
+code.
+
+pytest: A Python testing framework used to execute automated tests.
+
+SMTP: A protocol used to send email. The project contains SMTP email
+functionality, but it is disabled in the current Render Free deployment.
+
+20. FINAL SUMMARY
+
+The Data-Driven Quiz Platform combines a traditional classroom and quiz
+management application with an AI-powered document-based
+question-generation feature.
+
+The core web application is built with Python Flask, SQLite, HTML, CSS,
+and JavaScript. It supports classroom creation and joining, quiz
+management, timed attempts, answer review, history, and
+performance-related features.
+
+The RAG extension uses pypdf to extract text from PDF documents, splits
+content into chunks, creates embeddings using Google’s Gemini embedding
+model, stores and retrieves vectors through ChromaDB, and uses Gemini to
+generate questions from retrieved source material.
+
+The application is version-controlled in GitHub and deployed to Render
+using Gunicorn and a WSGI entry point.
+
+Live demo: https://data-driven-quiz-platform.onrender.com
+
+GitHub: https://github.com/Gurusharma-c/Data-driven-quiz-platform
+
+Deployment branch: rag-feature
+
+The hosted version is a demonstration deployment on Render Free. Its
+local SQLite, ChromaDB, and uploaded-file storage are not guaranteed to
+persist across service restarts or redeployments. Email is disabled in
+the current hosted configuration.
+
+The exact aggregate pytest test count is intentionally left unspecified
+because a verified final test summary was not available when this
+document was prepared.
