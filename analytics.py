@@ -99,6 +99,7 @@ def _empty_topic_row(topic: str) -> Dict[str, Any]:
     return {
         'topic': topic,
         'attempted': 0,
+        'total': 0,
         'correct': 0,
         'accuracy_pct': 0.0,
         'classification': classify_performance(0),
@@ -109,11 +110,13 @@ def _finalize_topic_rows(rows: Dict[str, Dict[str, int]]) -> List[Dict[str, Any]
     result = []
     for topic in sorted(rows.keys()):
         attempted = rows[topic]['attempted']
+        total = rows[topic]['total']
         correct = rows[topic]['correct']
-        accuracy = round((correct / attempted) * 100, 1) if attempted else 0.0
+        accuracy = round((correct / total) * 100, 1) if total else 0.0
         result.append({
             'topic': topic,
             'attempted': attempted,
+            'total': total,
             'correct': correct,
             'accuracy_pct': accuracy,
             'classification': classify_performance(accuracy),
@@ -138,28 +141,35 @@ def compute_topic_stats_for_attempt(cur, attempt_id: int) -> List[Dict[str, Any]
     answers_map = json.loads(attempt['answers_json'] or '{}')
     cur.execute(
         '''
-        SELECT q.id, q.topic, o.id AS option_id, o.is_correct
+        SELECT q.id, q.topic,
+               MAX(CASE WHEN o.is_correct = 1 THEN o.id END) AS correct_option_id
         FROM questions q
-        JOIN options o ON o.question_id = q.id AND o.is_correct = 1
+        LEFT JOIN options o ON o.question_id = q.id
         WHERE q.quiz_id = ?
+        GROUP BY q.id, q.topic
         ''',
         (attempt['quiz_id'],),
     )
-    correct_by_question = {}
+    stats: Dict[str, Dict[str, int]] = defaultdict(
+        lambda: {'attempted': 0, 'total': 0, 'correct': 0}
+    )
     for row in cur.fetchall():
-        correct_by_question[row['id']] = {
-            'topic': row['topic'] or 'General',
-            'correct_option_id': row['option_id'],
-        }
-
-    stats: Dict[str, Dict[str, int]] = defaultdict(lambda: {'attempted': 0, 'correct': 0})
-    for qid, meta in correct_by_question.items():
-        topic = meta['topic']
-        selected = answers_map.get(str(qid)) or answers_map.get(qid)
+        topic = row['topic'] or 'General'
+        stats[topic]['total'] += 1
+        selected = answers_map.get(str(row['id']))
+        if selected is None:
+            selected = answers_map.get(row['id'])
         if selected is None:
             continue
         stats[topic]['attempted'] += 1
-        if int(selected) == int(meta['correct_option_id']):
+        try:
+            selected_option_id = int(selected)
+        except (TypeError, ValueError):
+            continue
+        if (
+            row['correct_option_id'] is not None
+            and selected_option_id == int(row['correct_option_id'])
+        ):
             stats[topic]['correct'] += 1
 
     return _finalize_topic_rows(stats)
@@ -167,10 +177,13 @@ def compute_topic_stats_for_attempt(cur, attempt_id: int) -> List[Dict[str, Any]
 
 def aggregate_topic_stats(stats_lists: List[List[Dict[str, Any]]]) -> List[Dict[str, Any]]:
     """Merge topic stats from multiple attempts (student dashboard / history)."""
-    combined: Dict[str, Dict[str, int]] = defaultdict(lambda: {'attempted': 0, 'correct': 0})
+    combined: Dict[str, Dict[str, int]] = defaultdict(
+        lambda: {'attempted': 0, 'total': 0, 'correct': 0}
+    )
     for stats in stats_lists:
         for row in stats:
             combined[row['topic']]['attempted'] += row['attempted']
+            combined[row['topic']]['total'] += row['total']
             combined[row['topic']]['correct'] += row['correct']
     return _finalize_topic_rows(combined)
 
@@ -315,14 +328,21 @@ def _quiz_attempt_scores(cur, quiz_id: int) -> List[Dict[str, Any]]:
     """Best submitted score per user (handles retakes)."""
     cur.execute(
         '''
-        SELECT a.user_id, u.username, MAX(a.score) AS score,
-               MAX(a.total_questions) AS total_questions,
-               MAX(a.submitted_at) AS submitted_at
+        SELECT a.user_id, u.username, a.score,
+               a.total_questions, a.submitted_at
         FROM quiz_attempts a
         JOIN users u ON u.id = a.user_id
         WHERE a.quiz_id = ? AND a.submitted_at IS NOT NULL
-        GROUP BY a.user_id
-        ORDER BY score DESC, submitted_at ASC
+          AND a.id = (
+              SELECT best.id
+              FROM quiz_attempts best
+              WHERE best.quiz_id = a.quiz_id
+                AND best.user_id = a.user_id
+                AND best.submitted_at IS NOT NULL
+              ORDER BY best.score DESC, best.submitted_at ASC, best.id ASC
+              LIMIT 1
+          )
+        ORDER BY a.score DESC, a.submitted_at ASC, a.id ASC
         ''',
         (quiz_id,),
     )
@@ -440,7 +460,13 @@ def get_quiz_report(cur, quiz_id: int) -> Optional[Dict[str, Any]]:
         return None
     row = dict(row)
     if row.get('report_data_json'):
-        return json.loads(row['report_data_json'])
+        report = json.loads(row['report_data_json'])
+        if any('total' not in topic for topic in report.get('topic_breakdown', [])):
+            report['topic_breakdown'] = compute_quiz_topic_breakdown(cur, quiz_id)
+        return report
+    topic_breakdown = json.loads(row['topic_breakdown_json'] or '[]')
+    if any('total' not in topic for topic in topic_breakdown):
+        topic_breakdown = compute_quiz_topic_breakdown(cur, quiz_id)
     return {
         'report_id': row['id'],
         'generated_at': row['generated_at'],
@@ -453,7 +479,7 @@ def get_quiz_report(cur, quiz_id: int) -> Optional[Dict[str, Any]]:
         'highest_score': row['highest_score'],
         'lowest_score': row['lowest_score'],
         'top_performers': json.loads(row['top_performers_json'] or '[]'),
-        'topic_breakdown': json.loads(row['topic_breakdown_json'] or '[]'),
+        'topic_breakdown': topic_breakdown,
     }
 
 

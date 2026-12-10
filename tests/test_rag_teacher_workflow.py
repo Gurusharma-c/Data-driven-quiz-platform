@@ -96,7 +96,10 @@ def teacher_rag_app(tmp_path, monkeypatch):
         service_calls['generate'].append(
             (requested_quiz_id, topic, difficulty, question_count)
         )
-        return GENERATED_QUESTIONS[:question_count]
+        return [
+            GENERATED_QUESTIONS[index % len(GENERATED_QUESTIONS)]
+            for index in range(question_count)
+        ]
 
     def fake_retrieve(requested_quiz_id, topic, top_k):
         service_calls['retrieve'].append((requested_quiz_id, topic, top_k))
@@ -254,6 +257,14 @@ def test_ai_review_section_shows_indexing_status_and_persisted_drafts(
     assert b'What does chlorophyll absorb?' in response.data
     assert b'page_number' in response.data
     assert b'page ' in response.data
+    assert b'id="ai-select-all"' in response.data
+    assert b'id="ai-deselect-all"' in response.data
+    assert b'setAllSelected(true)' in response.data
+    assert b'setAllSelected(false)' in response.data
+    assert b'checkbox.checked = selected' in response.data
+    assert b'<option value="10" selected>10</option>' in response.data
+    assert b'<option value="20">20</option>' in response.data
+    assert b'<option value="30">30</option>' in response.data
 
 
 @pytest.mark.parametrize(
@@ -388,7 +399,7 @@ def test_index_errors_are_not_exposed(teacher_rag_app, monkeypatch):
         (' ', 'easy', 1),
         ('biology', 'expert', 1),
         ('biology', 'easy', 0),
-        ('biology', 'easy', 11),
+        ('biology', 'easy', 31),
         ('biology', 'easy', True),
     ],
 )
@@ -441,6 +452,35 @@ def test_generation_requires_completed_and_indexed_source(
     else:
         assert response.status_code == 409
         assert not teacher_rag_app['service_calls']['generate']
+
+
+@pytest.mark.parametrize('question_count', [10, 20, 30])
+def test_generation_route_persists_exact_supported_question_count(
+    teacher_rag_app,
+    question_count,
+):
+    _add_document(teacher_rag_app, indexed=True)
+    token = _csrf_token(teacher_rag_app)
+
+    response = _post(
+        teacher_rag_app,
+        _generate_url(teacher_rag_app),
+        token,
+        {
+            'topic': 'biology',
+            'difficulty': 'easy',
+            'question_count': question_count,
+        },
+    )
+
+    assert response.status_code == 200
+    assert len(response.get_json()['drafts']) == question_count
+    assert teacher_rag_app['service_calls']['generate'][-1][-1] == question_count
+    with db_module.get_db() as conn:
+        assert conn.execute(
+            'SELECT COUNT(*) FROM rag_question_drafts WHERE quiz_id = ?',
+            (teacher_rag_app['quiz_id'],),
+        ).fetchone()[0] == question_count
 
 
 def test_generation_persists_private_drafts_without_saving_questions(

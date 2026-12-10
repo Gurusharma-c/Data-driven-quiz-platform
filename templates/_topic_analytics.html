@@ -7,7 +7,7 @@
             <thead>
                 <tr>
                     <th>Topic</th>
-                    <th>Attempted</th>
+                    <th>Answered / Total</th>
                     <th>Correct</th>
                     <th>Accuracy</th>
                     <th>Level</th>
@@ -17,7 +17,7 @@
                 {% for row in topic_stats %}
                 <tr>
                     <td>{{ row.topic }}</td>
-                    <td>{{ row.attempted }}</td>
+                    <td>{{ row.attempted }} / {{ row.total }}</td>
                     <td>{{ row.correct }}</td>
                     <td>{{ row.accuracy_pct }}%</td>
                     <td><span class="badge {{ classification_css(row.classification) }}">{{ row.classification }}</span></td>
@@ -50,6 +50,7 @@
                 label: 'Accuracy %',
                 data: data,
                 backgroundColor: colors,
+                maxBarThickness: 18,
                 borderRadius: 8,
                 borderSkipped: false
             }]

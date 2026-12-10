@@ -9,6 +9,7 @@ import logging
 import smtplib
 import ssl
 from datetime import datetime
+from html import escape
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from threading import Lock, Timer, Thread
@@ -102,8 +103,27 @@ def send_test_email(app: Flask, to_email: str, username: str) -> Tuple[bool, str
         _send_smtp_email(to_email, f'[{APP_NAME}] Test Email — SMTP Working ✅', html)
         return True, 'Email sent successfully.'
     except Exception as e:
-        logger.error('Test email failed: %s', e)
-        return False, str(e)
+        logger.error('Test email failed (%s)', type(e).__name__)
+        return False, 'Email could not be sent. Check SMTP settings and try again.'
+
+
+def send_password_reset_email(to_email: str, reset_url: str) -> None:
+    """Send a password reset link without logging or persisting its token."""
+    safe_app_name = escape(APP_NAME)
+    safe_reset_url = escape(reset_url, quote=True)
+    html = f"""
+    <!DOCTYPE html>
+    <html><body style="font-family:Arial,sans-serif;padding:24px;">
+      <h2>{safe_app_name} password reset</h2>
+      <p>Use this link to choose a new password. It expires in 30 minutes.</p>
+      <p><a href="{safe_reset_url}">Reset password</a></p>
+      <p>If you did not request this, ignore this email.</p>
+    </body></html>"""
+    _send_smtp_email(
+        to_email,
+        f'[{APP_NAME}] Password reset',
+        html,
+    )
 
 
 # ──────────────────────────────────────────────────────────────
@@ -204,7 +224,11 @@ def notify_students_quiz_published(app: Flask, quiz_id: int, classroom_id: int) 
                         logger.info('Student notified: %s (quiz_id=%s)', member['email'], quiz_id)
                     except Exception as exc:
                         failed += 1
-                        logger.warning('Failed to notify %s: %s', member['email'], exc)
+                        logger.warning(
+                            'Failed to notify %s (%s)',
+                            member['email'],
+                            type(exc).__name__,
+                        )
                 logger.info('Student notifications done — sent=%s failed=%s (quiz_id=%s)', sent, failed, quiz_id)
         except Exception:
             logger.exception('notify_students_quiz_published task failed')
@@ -232,12 +256,15 @@ def _topic_insights(breakdown: List[Dict]) -> Dict:
     if not breakdown:
         return {'most_difficult_topic': None, 'easiest_topic': None, 'overall_class_performance': 0.0}
     srt = sorted(breakdown, key=lambda t: t.get('accuracy_pct', 0))
-    total_att = sum(t.get('attempted', 0) for t in breakdown)
+    total_questions = sum(t.get('total', 0) for t in breakdown)
     total_cor = sum(t.get('correct', 0) for t in breakdown)
     return {
         'most_difficult_topic': srt[0],
         'easiest_topic': srt[-1],
-        'overall_class_performance': round((total_cor / total_att) * 100, 1) if total_att else 0.0,
+        'overall_class_performance': (
+            round((total_cor / total_questions) * 100, 1)
+            if total_questions else 0.0
+        ),
     }
 
 
@@ -250,6 +277,22 @@ def _build_host_report_payload(cur, quiz_id: int, classroom_id: int, host_id: in
     cur.execute('SELECT title, published_at FROM quizzes WHERE id = ?', (quiz_id,))
     quiz_row = dict(cur.fetchone())
     total_q = report.get('total_questions') or (scores[0]['total_questions'] if scores else 0)
+    average_score_percentage = (
+        round(
+            sum(_score_pct(score['score'], score['total_questions']) for score in scores)
+            / len(scores),
+            1,
+        )
+        if scores else 0.0
+    )
+    highest_score_percentage = (
+        _score_pct(scores[0]['score'], scores[0]['total_questions'])
+        if scores else 0.0
+    )
+    lowest_score_percentage = (
+        _score_pct(scores[-1]['score'], scores[-1]['total_questions'])
+        if scores else 0.0
+    )
     return {
         **report,
         'quiz_date_time': quiz_row.get('published_at') or report.get('generated_at'),
@@ -257,9 +300,9 @@ def _build_host_report_payload(cur, quiz_id: int, classroom_id: int, host_id: in
         'bottom_performers': bottom,
         'topic_breakdown': breakdown,
         'topic_insights': insights,
-        'average_score_percentage': _score_pct(round(report.get('average_score') or 0), total_q),
-        'highest_score_percentage': _score_pct(report.get('highest_score') or 0, total_q),
-        'lowest_score_percentage': _score_pct(report.get('lowest_score') or 0, total_q),
+        'average_score_percentage': average_score_percentage,
+        'highest_score_percentage': highest_score_percentage,
+        'lowest_score_percentage': lowest_score_percentage,
         'total_questions': total_q,
     }
 
@@ -278,7 +321,7 @@ def _build_host_report_html(payload: Dict, trigger_reason: str) -> str:
         if not breakdown:
             return '<tr><td colspan="4" style="color:#888;">No data</td></tr>'
         return ''.join(
-            f"<tr><td>{t['topic']}</td><td>{t['attempted']}</td>"
+            f"<tr><td>{t['topic']}</td><td>{t['attempted']} / {t['total']}</td>"
             f"<td>{t['accuracy_pct']}%</td><td>{t['classification']}</td></tr>"
             for t in breakdown
         )
@@ -344,7 +387,7 @@ def _build_host_report_html(payload: Dict, trigger_reason: str) -> str:
     <h3 style="margin-top:0;">📚 Topic Insights</h3>
     <p><strong>Most Difficult:</strong> {f"{h['topic']} ({h['accuracy_pct']}% — {h['classification']})" if h else 'N/A'}</p>
     <p><strong>Easiest:</strong> {f"{e['topic']} ({e['accuracy_pct']}% — {e['classification']})" if e else 'N/A'}</p>
-    <table><tr><th>Topic</th><th>Attempted</th><th>Accuracy</th><th>Level</th></tr>
+    <table><tr><th>Topic</th><th>Answered / Total</th><th>Accuracy</th><th>Level</th></tr>
     {_topic_rows(payload.get('topic_breakdown',[]))}</table>
   </div>
   <p class="footer">Auto-generated by {APP_NAME} · {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}</p>
@@ -434,8 +477,13 @@ def _send_host_report(app: Flask, quiz_id: int, classroom_id: int, trigger: str)
                                         recipient, quiz_id, trigger)
                             return True
                         except Exception as exc:
-                            last_err = str(exc)
-                            logger.warning('Attempt %s failed quiz_id=%s: %s', attempt_no + 1, quiz_id, exc)
+                            last_err = type(exc).__name__
+                            logger.warning(
+                                'Attempt %s failed quiz_id=%s (%s)',
+                                attempt_no + 1,
+                                quiz_id,
+                                type(exc).__name__,
+                            )
 
                     _log_delivery(cur, quiz_id, classroom_id, None, trigger,
                                   recipient, 'failed', last_err, retry=1)
@@ -443,7 +491,7 @@ def _send_host_report(app: Flask, quiz_id: int, classroom_id: int, trigger: str)
 
                 except Exception as exc:
                     _log_delivery(cur, quiz_id, classroom_id, None, trigger,
-                                  recipient, 'failed', str(exc))
+                                  recipient, 'failed', type(exc).__name__)
                     return False
 
 

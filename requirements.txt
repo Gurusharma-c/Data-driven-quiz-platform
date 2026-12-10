@@ -1,4 +1,4 @@
-# Python 3.8+ recommended
+# Python 3.11+ required
 
 Flask==3.0.0
 Werkzeug==3.0.1

@@ -32,6 +32,9 @@
     {% for q in questions %}
     <div class="review-item">
         <h4>Q{{ loop.index }}: {{ q.question_text }} <span class="topic-tag">{{ q.topic or 'General' }}</span></h4>
+        {% if q.selected_option_id is none %}
+        <p style="color:var(--danger);">Unanswered — counted as incorrect.</p>
+        {% endif %}
         {% for opt in q.options %}
         <div class="review-option {% if opt.is_correct %}correct{% elif opt.id == q.selected_option_id %}wrong{% else %}neutral{% endif %}">
             {{ opt.option_text }}

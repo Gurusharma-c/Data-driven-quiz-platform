@@ -117,6 +117,41 @@ def test_generate_questions_retrieves_context_and_requests_structured_json(
     assert request_data['source_chunks'] == SOURCE_CHUNKS
 
 
+@pytest.mark.parametrize('question_count', [10, 20, 30])
+def test_generation_requests_and_returns_exact_supported_count(
+    generation_setup,
+    monkeypatch,
+    question_count,
+):
+    def generate_exact_count(**kwargs):
+        generation_setup['calls'].append(kwargs)
+        requested = json.loads(kwargs['contents'])['question_count']
+        return SimpleNamespace(
+            text=json.dumps(_payload(*[_question() for _ in range(requested)]))
+        )
+
+    monkeypatch.setattr(
+        generation_service.genai,
+        'Client',
+        lambda api_key: SimpleNamespace(
+            models=SimpleNamespace(generate_content=generate_exact_count)
+        ),
+    )
+
+    questions = generation_service.generate_questions(
+        7,
+        'photosynthesis',
+        'easy',
+        question_count,
+    )
+
+    assert len(questions) == question_count
+    assert generation_setup['retrieval_calls'] == [
+        (7, 'photosynthesis', question_count)
+    ]
+    assert json.loads(generation_setup['calls'][0]['contents'])['question_count'] == question_count
+
+
 @pytest.mark.parametrize(
     ('topic', 'difficulty', 'question_count'),
     [

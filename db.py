@@ -45,6 +45,8 @@ def run_migrations(conn):
         cur.execute('ALTER TABLE quiz_attempts ADD COLUMN is_late INTEGER NOT NULL DEFAULT 0')
 
     if _table_exists(cur, 'quiz_attempts'):
+        if not _column_exists(cur, 'quiz_attempts', 'question_order_json'):
+            cur.execute('ALTER TABLE quiz_attempts ADD COLUMN question_order_json TEXT')
         cur.execute('''
             CREATE UNIQUE INDEX IF NOT EXISTS idx_quiz_attempts_one_active
             ON quiz_attempts(user_id, quiz_id)
@@ -105,6 +107,24 @@ def run_migrations(conn):
             updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
             FOREIGN KEY (quiz_id) REFERENCES quizzes(id) ON DELETE CASCADE,
             FOREIGN KEY (created_by_user_id) REFERENCES users(id) ON DELETE CASCADE
+        )
+    ''')
+    cur.execute('''
+        CREATE TABLE IF NOT EXISTS password_reset_tokens (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            token_hash TEXT NOT NULL UNIQUE,
+            expires_at TIMESTAMP NOT NULL,
+            used_at TIMESTAMP,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        )
+    ''')
+    cur.execute('''
+        CREATE TABLE IF NOT EXISTS password_reset_requests (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            email_key TEXT NOT NULL,
+            requested_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
         )
     ''')
 
@@ -202,6 +222,8 @@ def run_migrations(conn):
     cur.execute('CREATE INDEX IF NOT EXISTS idx_rag_documents_status_created ON rag_documents(processing_status, created_at)')
     cur.execute('CREATE INDEX IF NOT EXISTS idx_rag_chunks_document_page ON rag_chunks(document_id, source_page_number)')
     cur.execute('CREATE INDEX IF NOT EXISTS idx_rag_question_drafts_quiz_owner ON rag_question_drafts(quiz_id, created_by_user_id)')
+    cur.execute('CREATE INDEX IF NOT EXISTS idx_password_reset_tokens_user ON password_reset_tokens(user_id)')
+    cur.execute('CREATE INDEX IF NOT EXISTS idx_password_reset_requests_key_time ON password_reset_requests(email_key, requested_at)')
 
 def init_db():
     """Create all tables if they do not exist."""

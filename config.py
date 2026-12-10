@@ -2,6 +2,7 @@
 # Suitable for college project and local development
 
 import os
+from urllib.parse import urlsplit
 
 # Base directory of the application
 BASE_DIR = os.path.abspath(os.path.dirname(__file__))
@@ -57,4 +58,17 @@ MAIL_USERNAME = os.environ.get('MAIL_USERNAME', '')
 MAIL_PASSWORD = os.environ.get('MAIL_PASSWORD', '')
 MAIL_DEFAULT_SENDER = os.environ.get('MAIL_DEFAULT_SENDER', 'noreply@quizclassroom.local')
 APP_NAME = os.environ.get('APP_NAME', 'Quiz Classroom')
+PUBLIC_BASE_URL = os.environ.get('PUBLIC_BASE_URL', '').strip().rstrip('/')
+if PUBLIC_BASE_URL:
+    public_url = urlsplit(PUBLIC_BASE_URL)
+    if (
+        public_url.scheme not in {'http', 'https'}
+        or (public_url.scheme != 'https' and not FLASK_DEBUG)
+        or not public_url.netloc
+        or public_url.username
+        or public_url.password
+        or public_url.query
+        or public_url.fragment
+    ):
+        raise RuntimeError('PUBLIC_BASE_URL must be trusted and use HTTPS outside development.')
 

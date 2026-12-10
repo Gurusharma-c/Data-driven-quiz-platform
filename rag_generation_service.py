@@ -13,7 +13,7 @@ from rag_validation_service import RAGValidationError, validate_questions
 logger = logging.getLogger(__name__)
 
 MAX_TOPIC_LENGTH = 1000
-MAX_QUESTION_COUNT = 10
+MAX_QUESTION_COUNT = 30
 DIFFICULTIES = {'easy', 'medium', 'hard'}
 
 QUESTION_RESPONSE_SCHEMA = {

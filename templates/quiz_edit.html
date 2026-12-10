@@ -122,9 +122,9 @@
             <div class="form-group">
                 <label for="ai-question-count">Number of questions</label>
                 <select id="ai-question-count" name="question_count" class="form-control">
-                    {% for count in range(1, 11) %}
-                    <option value="{{ count }}" {% if count == 5 %}selected{% endif %}>{{ count }}</option>
-                    {% endfor %}
+                    <option value="10" selected>10</option>
+                    <option value="20">20</option>
+                    <option value="30">30</option>
                 </select>
             </div>
             {% if quiz.timing_mode == 'per_question' %}
@@ -140,6 +140,10 @@
         </button>
     </form>
     <p id="ai-message" role="status" aria-live="polite" style="margin:12px 0;"></p>
+    <div id="ai-draft-selection-controls" style="display:none;gap:8px;margin-bottom:12px;">
+        <button type="button" class="btn btn-secondary btn-sm" id="ai-select-all">Select All</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="ai-deselect-all">Deselect All</button>
+    </div>
     <div id="ai-drafts"></div>
     <button type="button" class="btn btn-success" id="ai-save-selected" disabled>
         Save selected reviewed questions
@@ -267,6 +271,7 @@
     var generateButton = document.getElementById('ai-generate-button');
     var saveButton = document.getElementById('ai-save-selected');
     var draftsContainer = document.getElementById('ai-drafts');
+    var selectionControls = document.getElementById('ai-draft-selection-controls');
     var message = document.getElementById('ai-message');
     var jobStatus = document.getElementById('rag-job-status');
     var indexStatus = document.getElementById('rag-index-status');
@@ -274,9 +279,16 @@
     var fieldSequence = 0;
 
     function updateSaveButton() {
-        saveButton.disabled = !draftsContainer.querySelector(
-            '.ai-draft-selected:checked'
-        );
+        var checkboxes = draftsContainer.querySelectorAll('.ai-draft-selected');
+        selectionControls.style.display = checkboxes.length ? 'flex' : 'none';
+        saveButton.disabled = !draftsContainer.querySelector('.ai-draft-selected:checked');
+    }
+
+    function setAllSelected(selected) {
+        draftsContainer.querySelectorAll('.ai-draft-selected').forEach(function(checkbox) {
+            checkbox.checked = selected;
+        });
+        updateSaveButton();
     }
 
     function setMessage(text, isError) {
@@ -443,6 +455,13 @@
         drafts.forEach(renderDraft);
         updateSaveButton();
     }
+
+    document.getElementById('ai-select-all').addEventListener('click', function() {
+        setAllSelected(true);
+    });
+    document.getElementById('ai-deselect-all').addEventListener('click', function() {
+        setAllSelected(false);
+    });
 
     function selectedDrafts() {
         return Array.prototype.slice.call(

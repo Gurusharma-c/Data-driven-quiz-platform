@@ -1,8 +1,11 @@
 # app.py - Main Flask application for Quiz Classroom
 # Routes: welcome, auth, dashboard, classroom, quiz create/take/results, history
 
+import hashlib
+import hmac
 import json
 import random
+import secrets
 import string
 import sqlite3
 from functools import wraps
@@ -34,6 +37,7 @@ from config import (
     RAG_CHUNK_SIZE,
     RAG_MAX_UPLOAD_BYTES,
     RAG_STORAGE_DIR,
+    PUBLIC_BASE_URL,
     SECRET_KEY,
     SESSION_COOKIE_HTTPONLY,
     SESSION_COOKIE_SAMESITE,
@@ -48,7 +52,13 @@ from rag_ingestion_service import (
     process_document,
     store_document,
 )
-from email_report_service import on_quiz_published, on_quiz_submitted, recover_pending_quiz_emails, send_test_email
+from email_report_service import (
+    on_quiz_published,
+    on_quiz_submitted,
+    recover_pending_quiz_emails,
+    send_password_reset_email,
+    send_test_email,
+)
 from analytics import (
     TOPIC_SUGGESTIONS,
     classification_css,
@@ -78,6 +88,7 @@ app.config.update(
     SESSION_COOKIE_SAMESITE=SESSION_COOKIE_SAMESITE,
     SESSION_COOKIE_SECURE=SESSION_COOKIE_SECURE,
     MAX_CONTENT_LENGTH=RAG_MAX_UPLOAD_BYTES + 64 * 1024,
+    PUBLIC_BASE_URL=PUBLIC_BASE_URL,
 )
 csrf = CSRFProtect(app)
 app.jinja_env.globals['classification_css'] = classification_css
@@ -136,6 +147,26 @@ def get_current_user():
         cur.execute('SELECT id, username, email FROM users WHERE id = ?', (session['user_id'],))
         row = cur.fetchone()
         return dict(row) if row else None
+
+
+def _order_attempt_questions(questions, question_order):
+    """Order quiz questions by the IDs persisted for this attempt."""
+    by_id = {question['id']: question for question in questions}
+    ordered = [by_id[qid] for qid in question_order if qid in by_id]
+    included = {question['id'] for question in ordered}
+    ordered.extend(question for question in questions if question['id'] not in included)
+    return ordered
+
+
+def _password_reset_email_key(email):
+    secret = app.config['SECRET_KEY']
+    if isinstance(secret, str):
+        secret = secret.encode('utf-8')
+    return hmac.new(
+        secret,
+        email.casefold().encode('utf-8'),
+        hashlib.sha256,
+    ).hexdigest()
 
 
 def _get_host_owned_quiz(classroom_id, quiz_id, user_id):
@@ -323,6 +354,128 @@ def login():
     session['username'] = row['username']
     flash('Welcome back!', 'success')
     return redirect(url_for('dashboard'))
+
+
+@app.route('/forgot-password', methods=['GET', 'POST'])
+def forgot_password():
+    """Send a generic password reset response for every submitted address."""
+    if request.method == 'GET':
+        return render_template('forgot_password.html')
+
+    email = (request.form.get('email') or '').strip()
+    email_key = _password_reset_email_key(email)
+    reset_email = None
+    reset_token_hash = None
+    with get_db() as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        cur = conn.cursor()
+        cur.execute(
+            "DELETE FROM password_reset_requests WHERE requested_at < datetime('now', '-24 hours')"
+        )
+        cur.execute(
+            '''
+            SELECT COUNT(*) FROM password_reset_requests
+            WHERE email_key = ? AND requested_at >= datetime('now', '-1 hour')
+            ''',
+            (email_key,),
+        )
+        if cur.fetchone()[0] < 3:
+            cur.execute(
+                'INSERT INTO password_reset_requests (email_key) VALUES (?)',
+                (email_key,),
+            )
+            cur.execute(
+                'SELECT id, email FROM users WHERE email = ? COLLATE NOCASE',
+                (email,),
+            )
+            user = cur.fetchone()
+            if user and app.config['PUBLIC_BASE_URL']:
+                token = secrets.token_urlsafe(32)
+                reset_token_hash = hashlib.sha256(token.encode('utf-8')).hexdigest()
+                cur.execute(
+                    'DELETE FROM password_reset_tokens WHERE user_id = ?',
+                    (user['id'],),
+                )
+                cur.execute(
+                    '''
+                    INSERT INTO password_reset_tokens (user_id, token_hash, expires_at)
+                    VALUES (?, ?, datetime('now', '+30 minutes'))
+                    ''',
+                    (user['id'], reset_token_hash),
+                )
+                reset_email = (
+                    user['email'],
+                    app.config['PUBLIC_BASE_URL'] + url_for('reset_password') + '#' + token,
+                )
+
+    if reset_email:
+        try:
+            send_password_reset_email(*reset_email)
+        except Exception as exc:
+            with get_db() as conn:
+                conn.execute(
+                    'DELETE FROM password_reset_tokens WHERE token_hash = ?',
+                    (reset_token_hash,),
+                )
+            logger.error('Password reset email failed (%s)', type(exc).__name__)
+
+    flash(
+        'If that email is registered, we sent a password reset link.',
+        'success',
+    )
+    return redirect(url_for('forgot_password'))
+
+
+@app.route('/reset-password', methods=['GET', 'POST'])
+def reset_password():
+    """Validate a single-use reset token and store a new password hash."""
+    if request.method == 'GET':
+        return render_template('reset_password.html')
+
+    password = request.form.get('password') or ''
+    confirmation = request.form.get('confirm_password') or ''
+    if len(password) < 6 or password != confirmation:
+        flash('Enter matching passwords with at least 6 characters.', 'error')
+        return render_template('reset_password.html')
+
+    token = request.form.get('reset_token') or ''
+    token_hash = hashlib.sha256(token.encode('utf-8')).hexdigest()
+    password_hash = generate_password_hash(password)
+    reset_succeeded = False
+    with get_db() as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        cur = conn.cursor()
+        cur.execute(
+            '''
+            SELECT id, user_id FROM password_reset_tokens
+            WHERE token_hash = ? AND used_at IS NULL
+              AND expires_at > CURRENT_TIMESTAMP
+            ''',
+            (token_hash,),
+        )
+        reset = cur.fetchone()
+        if reset:
+            cur.execute(
+                '''
+                UPDATE password_reset_tokens
+                SET used_at = CURRENT_TIMESTAMP
+                WHERE id = ? AND used_at IS NULL
+                  AND expires_at > CURRENT_TIMESTAMP
+                ''',
+                (reset['id'],),
+            )
+            if cur.rowcount == 1:
+                cur.execute(
+                    'UPDATE users SET password_hash = ? WHERE id = ?',
+                    (password_hash, reset['user_id']),
+                )
+                reset_succeeded = cur.rowcount == 1
+
+    if reset_succeeded:
+        flash('Password reset successfully. Log in with your new password.', 'success')
+        return redirect(url_for('login'))
+    flash('Reset link is invalid or expired.', 'error')
+    return render_template('reset_password.html'), 400
 
 
 @app.route('/signup', methods=['GET', 'POST'])
@@ -1338,7 +1491,7 @@ def quiz_start(classroom_id, quiz_id):
 
         cur.execute(
             '''
-            SELECT id, started_at FROM quiz_attempts
+            SELECT id, started_at, question_order_json FROM quiz_attempts
             WHERE quiz_id = ? AND user_id = ? AND submitted_at IS NULL
             ORDER BY id DESC LIMIT 1
             ''',
@@ -1361,13 +1514,36 @@ def quiz_start(classroom_id, quiz_id):
             )
             cur.execute(
                 '''
-                SELECT id, started_at FROM quiz_attempts
+                SELECT id, started_at, question_order_json FROM quiz_attempts
                 WHERE quiz_id = ? AND user_id = ? AND submitted_at IS NULL
                 ORDER BY id DESC LIMIT 1
                 ''',
                 (quiz_id, user['id']),
             )
             attempt = cur.fetchone()
+        stored_order = json.loads(attempt['question_order_json'] or '[]')
+        if not isinstance(stored_order, list) or not stored_order:
+            stored_order = [question['id'] for question in questions]
+            random.shuffle(stored_order)
+            cur.execute(
+                '''
+                UPDATE quiz_attempts SET question_order_json = ?
+                WHERE id = ? AND (question_order_json IS NULL OR question_order_json = '[]')
+                ''',
+                (json.dumps(stored_order), attempt['id']),
+            )
+            cur.execute(
+                'SELECT question_order_json FROM quiz_attempts WHERE id = ?',
+                (attempt['id'],),
+            )
+            stored_order = json.loads(cur.fetchone()['question_order_json'])
+        questions = _order_attempt_questions(questions, stored_order)
+        current_order = [question['id'] for question in questions]
+        if current_order != stored_order:
+            cur.execute(
+                'UPDATE quiz_attempts SET question_order_json = ? WHERE id = ?',
+                (json.dumps(current_order), attempt['id']),
+            )
         record_quiz_start(cur, quiz_id, user['id'])
         for question in questions:
             cur.execute(
@@ -1704,7 +1880,7 @@ def attempt_results(attempt_id):
         cur = conn.cursor()
         cur.execute('''
             SELECT a.id, a.user_id, a.quiz_id, a.score, a.total_questions, a.submitted_at,
-                   a.time_taken_seconds, a.answers_json, a.is_late
+                   a.time_taken_seconds, a.answers_json, a.is_late, a.question_order_json
             FROM quiz_attempts a
             WHERE a.id = ? AND a.submitted_at IS NOT NULL
         ''', (attempt_id,))
@@ -1732,6 +1908,8 @@ def attempt_results(attempt_id):
             q['options'] = [dict(o) for o in cur.fetchall()]
             q['selected_option_id'] = answers_map.get(str(q['id'])) or answers_map.get(q['id'])
             questions.append(q)
+        saved_order = json.loads(attempt['question_order_json'] or '[]')
+        questions = _order_attempt_questions(questions, saved_order)
         topic_stats = compute_topic_stats_for_attempt(cur, attempt_id)
     return render_template(
         'quiz_results.html',

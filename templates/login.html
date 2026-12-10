@@ -20,6 +20,9 @@
             <input type="password" id="password" name="password" class="form-control" required
                    placeholder="••••••••" autocomplete="current-password">
         </div>
+        <p class="footer-link" style="text-align:right;margin-top:-10px;">
+            <a href="{{ url_for('forgot_password') }}">Forgot password?</a>
+        </p>
         <button type="submit" class="btn btn-primary">Log in →</button>
     </form>
     <p class="footer-link">Don't have an account? <a href="{{ url_for('signup') }}">Sign up free</a></p>
