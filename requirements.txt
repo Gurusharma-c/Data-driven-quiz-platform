@@ -7,3 +7,5 @@ Flask-WTF==1.2.1
 pypdf==5.1.0
 google-genai==3.8.0
 chromadb==1.5.9
+
+gunicorn==23.0.0
