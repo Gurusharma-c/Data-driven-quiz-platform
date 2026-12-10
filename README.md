@@ -355,6 +355,12 @@ Developed as a full-stack Python and AI project, combining classroom-based quiz 
 ### Dashboard
 ![Dashboard](Screeenshot/Dashboard.png)
 
+### rag
+![rag](Screeenshot/RAG.png)
+
+### AI generation
+![AI generation](Screeenshot/AIgeneration.png)
+
 ### Mail Summary
 ![Mail Summary](Screeenshot/Mailnotification.png)
 
