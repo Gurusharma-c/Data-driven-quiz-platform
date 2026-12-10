@@ -117,7 +117,7 @@ def test_generate_questions_retrieves_context_and_requests_structured_json(
     assert request_data['source_chunks'] == SOURCE_CHUNKS
 
 
-@pytest.mark.parametrize('question_count', [10, 20, 30])
+@pytest.mark.parametrize('question_count', [1, 5, 10, 17, 30])
 def test_generation_requests_and_returns_exact_supported_count(
     generation_setup,
     monkeypatch,
@@ -158,7 +158,7 @@ def test_generation_requests_and_returns_exact_supported_count(
         (' ', 'easy', 1),
         ('valid topic', 'expert', 1),
         ('valid topic', 'easy', 0),
-        ('valid topic', 'easy', generation_service.MAX_QUESTION_COUNT + 1),
+        ('valid topic', 'easy', 31),
         ('valid topic', 'easy', True),
     ],
 )

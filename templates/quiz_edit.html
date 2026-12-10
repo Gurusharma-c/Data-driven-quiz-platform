@@ -121,11 +121,8 @@
             </div>
             <div class="form-group">
                 <label for="ai-question-count">Number of questions</label>
-                <select id="ai-question-count" name="question_count" class="form-control">
-                    <option value="10" selected>10</option>
-                    <option value="20">20</option>
-                    <option value="30">30</option>
-                </select>
+                <input id="ai-question-count" name="question_count" class="form-control"
+                       type="number" min="1" max="30" step="1" value="10" required>
             </div>
             {% if quiz.timing_mode == 'per_question' %}
             <div class="form-group">
@@ -269,6 +266,7 @@
     var indexButton = document.getElementById('rag-index-button');
     var generateForm = document.getElementById('ai-generation-form');
     var generateButton = document.getElementById('ai-generate-button');
+    var questionCountInput = document.getElementById('ai-question-count');
     var saveButton = document.getElementById('ai-save-selected');
     var draftsContainer = document.getElementById('ai-drafts');
     var selectionControls = document.getElementById('ai-draft-selection-controls');
@@ -502,12 +500,18 @@
 
     generateForm.addEventListener('submit', function(event) {
         event.preventDefault();
+        var questionCount = Number(questionCountInput.value);
+        if (!Number.isInteger(questionCount) || questionCount < 1 || questionCount > 30) {
+            setMessage('Choose a whole number from 1 to 30.', true);
+            questionCountInput.focus();
+            return;
+        }
         setBusy(true);
         setMessage('Generating and validating questions…', false);
         postJson('{{ url_for("quiz_rag_generate", classroom_id=classroom_id, quiz_id=quiz.id) }}', {
             topic: document.getElementById('ai-topic').value,
             difficulty: document.getElementById('ai-difficulty').value,
-            question_count: Number(document.getElementById('ai-question-count').value)
+            question_count: questionCount
         }).then(function(data) {
             renderDrafts(data.drafts);
             setMessage(data.drafts.length + ' validated draft questions added.', false);

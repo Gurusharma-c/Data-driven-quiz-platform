@@ -262,9 +262,16 @@ def test_ai_review_section_shows_indexing_status_and_persisted_drafts(
     assert b'setAllSelected(true)' in response.data
     assert b'setAllSelected(false)' in response.data
     assert b'checkbox.checked = selected' in response.data
-    assert b'<option value="10" selected>10</option>' in response.data
-    assert b'<option value="20">20</option>' in response.data
-    assert b'<option value="30">30</option>' in response.data
+    match = re.search(rb'<input id="ai-question-count"[^>]*>', response.data)
+    assert match
+    input_markup = match.group()
+    assert b'type="number"' in input_markup
+    assert b'min="1"' in input_markup
+    assert b'max="30"' in input_markup
+    assert b'step="1"' in input_markup
+    assert b'value="10"' in input_markup
+    assert b'required' in input_markup
+    assert b'Number.isInteger(questionCount)' in response.data
 
 
 @pytest.mark.parametrize(
@@ -454,7 +461,7 @@ def test_generation_requires_completed_and_indexed_source(
         assert not teacher_rag_app['service_calls']['generate']
 
 
-@pytest.mark.parametrize('question_count', [10, 20, 30])
+@pytest.mark.parametrize('question_count', [1, 5, 10, 17, 30])
 def test_generation_route_persists_exact_supported_question_count(
     teacher_rag_app,
     question_count,

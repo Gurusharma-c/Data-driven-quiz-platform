@@ -1,8 +1,9 @@
 # config.py - Application configuration
 # Suitable for college project and local development
-
 import os
 from urllib.parse import urlsplit
+from dotenv import load_dotenv
+load_dotenv()
 
 # Base directory of the application
 BASE_DIR = os.path.abspath(os.path.dirname(__file__))
@@ -49,6 +50,7 @@ if not RAG_GENERATION_MODEL:
     raise RuntimeError('RAG_GENERATION_MODEL must not be empty.')
 
 # SMTP email reporting (see .env.example)
+
 MAIL_ENABLED = os.environ.get('MAIL_ENABLED', 'False').lower() == 'true'
 MAIL_SERVER = os.environ.get('MAIL_SERVER', 'smtp.gmail.com')
 MAIL_PORT = int(os.environ.get('MAIL_PORT', '587'))
